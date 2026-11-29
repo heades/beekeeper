@@ -13,7 +13,12 @@ module BK.Shell (Shell(..)
                 ,envOr
                 ,rcFilePath
                 ,lookupProfile
-                ,isGitInstalled) where
+                ,isGitInstalled
+                ,initGitRepo
+                ,commitGitRepo
+                ,addGitRepo
+                ,pushGitRepo
+                ,cloneGitRepo) where
 
 import Data.Text          (Text)
 import Data.Text          qualified as DT
@@ -29,6 +34,8 @@ import System.Environment (lookupEnv
 import BK.Config (Profile, profileEnvVar, parseProfile)
 import System.Info (os)
 import Data.Functor.Identity (Identity(..))
+import BK.Lib (exitFailureWithMsg)
+import Control.Monad (when)
 
 -- | * Shells
 
@@ -121,6 +128,9 @@ rcFilePath homedir Zsh = do
   pure . Just $ zdotdir </> ".zshrc"
 rcFilePath _ Fish = pure Nothing
 
+--------------------------------------------------------------------------------
+-- Git Repos
+
 -- | Determine if Git is installed in the users shell.
 isGitInstalled :: IO Bool
 isGitInstalled 
@@ -129,6 +139,52 @@ isGitInstalled
                     ExitSuccess -> True
                     _ -> False
 
--- | Setup a git repository in the given directory.
-setupGitRepo :: FilePath -> IO ()
-setupGitRepo = undefined
+-- | Create a shell command for changing into the given directory, running the
+-- command in the given directory, and piping stdout and stderr to @/dev/null@.
+mkDirScopedCmd :: FilePath -> Text -> Text
+mkDirScopedCmd (DT.pack->repoPath) cmd 
+  = "(cd "<>repoPath<>" "<>cmd<>") >/dev/null 2&>1"
+
+-- | Initialize a Git repository at the given directory. If the given directory
+-- doesn't exist then Git will create it on initialize. 
+initGitRepo :: FilePath -> IO ExitCode
+initGitRepo 
+  (DT.pack->repoPath) = flip runCmdInShell [] 
+            $ "git init "<>repoPath<>" >/dev/null 2&>1"           
+
+-- | Stage the changes of the given files in the given repo.
+addGitRepo 
+  :: FilePath    -- ^ Path to repo
+  -> [FilePath]  -- ^ List of files to stage
+  -> IO ExitCode
+addGitRepo repoPath unstagedFiles
+  = do let unstagedFilesT = foldr (\x r -> DT.pack x <> " " <> r) 
+                                  "" 
+                                  unstagedFiles
+       flip runCmdInShell [] 
+        . mkDirScopedCmd repoPath 
+        $ "git add "<>unstagedFilesT
+
+-- | Commit **staged** changes at the given Git repo. No changes are applied if
+-- there are no staged changes.
+commitGitRepo 
+  :: FilePath -- ^ Path to repo
+  -> Text     -- ^ Commit message
+  -> IO ExitCode
+commitGitRepo repoPath message 
+  = flip runCmdInShell [] 
+      $ mkDirScopedCmd repoPath $ "git commit -m \""<>message<>"\""
+
+-- | Push to remote @origin@ in the given repository.
+pushGitRepo 
+  :: FilePath    -- ^ Path to repo.
+  -> IO ExitCode
+pushGitRepo repoPath
+  = flip runCmdInShell [] 
+      $ mkDirScopedCmd repoPath $ "git push"
+
+-- | Clone a Git repository into the given directory.
+cloneGitRepo :: FilePath -> Text -> IO ExitCode
+cloneGitRepo (DT.pack->repoPath) remoteUrl 
+  = flip runCmdInShell []
+      $ "git clone -- "<>remoteUrl<>" "<>repoPath<>" >/dev/null 2&>1"
