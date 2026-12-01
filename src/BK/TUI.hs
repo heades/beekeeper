@@ -55,7 +55,7 @@ import Data.Char qualified as DC
 import BK.CSV (readBookmarksCSVFile, bookmarkCSVFilePath, readCSVFile, writeCSVFile)
 import BK.Config (progVersion, progName)
 import BK.Setup (initBK)
-import BK.Shell (runCmdInShell)
+import BK.Shell (runVoidCmdInShell)
 
 --
 -- * Option parsing
@@ -345,7 +345,7 @@ handleRunbk labelbk inArgs csvContents = do
                             $ "error: target is empty for label \"" 
                             <> (bkLabel b) 
                             <> "\""
-                    | otherwise -> runCmdInShell (bkTarget b) inArgs 
+                    | otherwise -> runVoidCmdInShell (bkTarget b) inArgs 
                                 >>= exitWith
 
 -- | Handler for the @recents@ option.

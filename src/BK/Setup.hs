@@ -41,11 +41,11 @@ import BK.Lib (exitFailureWithMsg)
 -- 2. Detects the user's shell and installs the completion script where that
 --    shell will load it. When the shell's rc file needs updating, the user is
 --    asked first; if they decline, the lines to add manually are printed.
--- 3. Determines the user's profile (see 'setupProfile') and returns it.
+-- 3. Sets up the users profile.
 --
 -- Safe to run more than once: the completion script is regenerated, and the
 -- rc file is only modified (and the user only asked) the first time.
-initBK :: IO Profile
+initBK :: IO ()
 initBK = do
   gitIsInstalled <- isGitInstalled
   if gitIsInstalled 
@@ -70,7 +70,7 @@ initializeWorkDir = do
 
 -- | Writes the completion script for the given shell and, for bash and zsh,
 -- adds blocks to the shell's rc file that load it and export @BK_PROFILE@.
-setupShell :: Shell -> IO Profile
+setupShell :: Shell -> IO ()
 setupShell sh = do
   homedir    <- Lib.getHomeDirectory
   scriptPath <- completionScriptPath homedir sh
@@ -81,10 +81,8 @@ setupShell sh = do
                     <> " completions to "
                     <> DT.pack scriptPath
   rcFileM <- rcFilePath homedir sh
-  maybe (pure ()) (setupRcFile (completionsBlock sh)) rcFileM
-  profile <- setupProfile sh rcFileM
+  maybe (pure ()) (setupRcFile (completionsBlock sh)) rcFileM  
   Lib.putStrLnStdOut "Restart your shell to enable completions."
-  pure profile
 
 -- | Determines the user's profile.
 --
@@ -94,27 +92,10 @@ setupShell sh = do
 -- the profile is read back from there. Failing both, the user is asked for a
 -- profile name and the export is added to the rc file, with confirmation.
 -- Fish has no rc file to update, so the command to run is printed instead.
-setupProfile :: Shell -> Maybe FilePath -> IO Profile
-setupProfile sh rcFileM = lookupProfile >>= maybe fromRcFile pure
-  where
-    fromRcFile = case rcFileM of
-      Nothing     -> do
+setupProfile :: Shell -> IO Profile
+setupProfile sh = do
         profile <- askProfile
-        Lib.putStrLnStdOut $
-             "To set your bk profile, run:\n\n"
-          <> DT.unlines (rcBlockLines (profileBlock sh profile))
-        pure profile
-      Just rcFile -> do
-        existing <- rcProfile rcFile
-        case existing of
-          Just profile -> do
-            Lib.putStrLnStdOut $
-              "BK_PROFILE export already present in " <> DT.pack rcFile
-            pure profile
-          Nothing      -> do
-            profile <- askProfile
-            setupRcFile (profileBlock sh profile) rcFile
-            pure profile
+        undefined
 
 -- | Asks the user for a profile name. An empty answer or end of input selects
 -- the default profile. Re-prompts on an invalid name.
