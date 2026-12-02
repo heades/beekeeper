@@ -87,6 +87,11 @@ class MonadIO m => FileSystemMonad m where
                              -> m ()
     createDirectoryIfMissing b = liftIO . System.Dir.createDirectoryIfMissing b
 
+    createDirectory :: FilePath
+                    -> m ()
+    createDirectory = liftIO . System.Dir.createDirectory
+
+
     getHomeDirectory :: m FilePath
     getHomeDirectory = liftIO System.Dir.getHomeDirectory
     

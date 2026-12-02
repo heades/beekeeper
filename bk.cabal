@@ -4,9 +4,9 @@ name:           bk
 version:        0.3.0.0
 category:       Productivity
 synopsis:       A command-line tool for bookmarking files and managing command-line aliases
-description:    Please see the README on GitHub at <https://github.com/WorkerBee-Fitness/bk#readme>
-homepage:       https://github.com/WorkerBee-Fitness/bk#readme
-bug-reports:    https://github.com/WorkerBee-Fitness/bk/issues
+description:    Please see the README on GitHub at <https://github.com/heades/beekeeper#readme>
+homepage:       https://github.com/heades/beekeeper#readme
+bug-reports:    https://github.com/heades/beekeeper/issues
 author:         Harley Eades III
 maintainer:     harley.eades@gmail.com
 copyright:      BSD-3-Clause
@@ -23,13 +23,14 @@ Flag debug
 
 source-repository head
   type: git
-  location: https://github.com/WorkerBee-Fitness/bk
+  location: https://github.com/heades/beekeeper
 
 common extensions
   default-extensions:
     InstanceSigs
     DeriveGeneric
     ViewPatterns
+    LambdaCase
 
 common base
   build-depends:
@@ -100,6 +101,7 @@ library
   exposed-modules:
       BK.Setup
       BK.Shell
+      BK.Profile
       BK.CSV
       BK.Config
       BK.TUI

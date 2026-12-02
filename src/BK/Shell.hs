@@ -2,7 +2,7 @@
 Module      : Shell
 Description : Library for interacting with the users shell.
 Copyright   : (c) Harley Eades, 2026
-Maintainer  : harley.eades@gmail.com
+Maintainer  : harley@harleyeades.com
 
 -}
 module BK.Shell (Shell(..)
@@ -24,7 +24,8 @@ module BK.Shell (Shell(..)
                 ,currentBranchGitRepo                
                 ,switchGitRepo
                 ,doesBranchExistGitRepo
-                ,isBranchGitRepo) where
+                ,isBranchGitRepo
+                ,isGitRepo) where
 
 import Data.Text          (Text)
 import Data.Text          qualified as DT
@@ -187,12 +188,17 @@ isGitInstalled
                     ExitSuccess -> True
                     _ -> False
 
+-- | Create a shell command whose stdout + stderr is piped to @\/dev\/null@.
+mkVoidCmd :: Text -> Text
+mkVoidCmd cmd 
+  = "("<>cmd<>") >/dev/null 2&>1"
+
 -- | Create a shell command for changing into the given directory, running the
 -- command in the given directory, and piping stdout and stderr to
 -- @\/dev\/null@.
 mkScopedVoidCmd :: FilePath -> Text -> Text
 mkScopedVoidCmd (DT.pack->repoPath) cmd 
-  = "(cd "<>repoPath<>" && "<>cmd<>") >/dev/null 2&>1"
+  = mkVoidCmd $ "cd "<>repoPath<>" && "<>cmd
 
 -- | Create a shell command for changing into the given directory and running
 -- the command in the given directory.
@@ -294,4 +300,17 @@ isBranchGitRepo repoPath name
   = do o <- currentBranchGitRepo repoPath
        pure $ case o of
         Return t -> t == name
+        Failure _ -> False
+
+-- | Is the given directory a git repo?
+isGitRepo
+  :: FilePath
+  -> IO Bool
+isGitRepo repoPath
+  = do let cmd = "cd "<>(DT.pack repoPath)<>" && git" 
+       let args = ["rev-parse"
+                  ,"--is-inside-work-tree"]
+       o <- runCmdInShell cmd args
+       pure $ case o of
+        Return _ -> True
         Failure _ -> False

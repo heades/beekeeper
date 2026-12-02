@@ -4,7 +4,7 @@
 Module      : CSV
 Description : Functions for working with the CSV config file.
 Copyright   : (c) Harley Eades, 2026
-Maintainer  : harley.eades@gmail.com
+Maintainer  : harley@harleyeades.com
 
 
 -}
@@ -62,7 +62,7 @@ header = Vec.fromList
     ["type",
      "label",
      "target",
-     "created-data",
+     "created-date",
      "last-used"]
 
 writeCSVFile

@@ -28,9 +28,10 @@ import BK.BKMap (emptyBKMap)
 import Control.Monad (when)
 import BK.Config (bkHomeDir, progName, Profile (..), parseProfile, validProfileName, profileEnvVar, renderProfile)
 import BK.CSV (bookmarkCSVFilePath, writeCSVFile)
-import BK.Shell (Shell (..), detectShell, rcFilePath, lookupProfile, envOr, isGitInstalled)
+import BK.Shell (Shell (..), detectShell, rcFilePath, lookupProfile, envOr, isGitInstalled, isGitRepo, initGitRepo)
 import Data.Functor.Identity (Identity (Identity))
-import BK.Lib (exitFailureWithMsg)
+import BK.Lib (exitFailureWithMsg, FileSystemMonad (doesDirectoryExist))
+import GHC.IO.Exception (ExitCode(..))
 
 -- | * Initialization
 
@@ -59,11 +60,35 @@ initBK = do
          "error: unable to determine your shell from $SHELL.\n"
       <> "Supported shells: bash, zsh, and fish."
 
+-- | Creates an empty @~/.bk@ directory and initializes it as a git repo.
+createBKDir 
+  :: FilePath -- ^ Path to the BK home directory.
+  -> IO ()
+createBKDir wdir
+  = do i <- doesDirectoryExist wdir
+       if i
+       then do g <- isGitRepo wdir               
+               if g
+               then pure ()
+               else initWDir wdir
+       else do Lib.createDirectory wdir
+               initWDir wdir
+  where
+    initWDir _wdir 
+      = initGitRepo _wdir
+          >>= \case
+              ExitSuccess -> pure ()
+              ExitFailure _ 
+                -> exitFailureWithMsg 
+                $ "error: failed to initialize "
+                <> DT.pack _wdir
+                <> " as a git repo." 
+
 initializeWorkDir :: IO ()
 initializeWorkDir = do
     wdir <- bkHomeDir
     bookmarkCSVFile <- bookmarkCSVFilePath
-    Lib.createDirectoryIfMissing False wdir
+    createBKDir wdir
     bookmarkCSVFileExists <- Lib.doesFileExist bookmarkCSVFile
     when (not bookmarkCSVFileExists) $
       writeCSVFile bookmarkCSVFile emptyBKMap

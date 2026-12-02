@@ -1,13 +1,13 @@
-all : build-using-stack
+all : build
 
-build-using-stack:
+build:
 	stack build --flag bk:debug
 
-build-using-cabal:
+build-cabal:
 	cabal build -f "debug"
 
-prod-build-using-stack:
+prod:
 	stack build
 
-prod-build-using-cabal:
+prod-cabal:
 	cabal build

@@ -2,7 +2,7 @@
 Module      : Config
 Description : Program and System Configuration Settings
 Copyright   : (c) Harley Eades, 2026
-Maintainer  : harley.eades@gmail.com
+Maintainer  : harley@harleyeades.com
 
 -}
 module BK.Config (progName, progVersion, bkHomeDir, validProfileName, renderProfile, Profile(..), profileEnvVar, parseProfile) where
