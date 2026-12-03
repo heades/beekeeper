@@ -28,10 +28,9 @@ import BK.BKMap (emptyBKMap)
 import Control.Monad (when)
 import BK.Config (bkHomeDir, progName, Profile (..), parseProfile, validProfileName, profileEnvVar, renderProfile)
 import BK.CSV (bookmarkCSVFilePath, writeCSVFile)
-import BK.Shell (Shell (..), detectShell, rcFilePath, lookupProfile, envOr, isGitInstalled, isGitRepo, initGitRepo)
+import BK.Shell (Shell (..), detectShell, rcFilePath, envOr, isGitInstalled, isGitRepo, initGitRepo, ignoreGitRepo, commitGitRepo, execCmd)
 import Data.Functor.Identity (Identity (Identity))
-import BK.Lib (exitFailureWithMsg, FileSystemMonad (doesDirectoryExist))
-import GHC.IO.Exception (ExitCode(..))
+import Data.Bool (bool)
 
 -- | * Initialization
 
@@ -47,42 +46,51 @@ import GHC.IO.Exception (ExitCode(..))
 -- Safe to run more than once: the completion script is regenerated, and the
 -- rc file is only modified (and the user only asked) the first time.
 initBK :: IO ()
-initBK = do
-  gitIsInstalled <- isGitInstalled
-  if gitIsInstalled 
-  then do
-    initializeWorkDir
-    sh_ <- detectShell
-    maybe unsupportedShell setupShell sh_
-  else exitFailureWithMsg "error: Git not found, but is required for setup."
+initBK = isGitInstalled
+     >>= (bool gitNotFound     -- Git not installed
+       $ do initializeWorkDir  -- Git installed
+            sh_ <- detectShell
+            maybe unsupportedShell setupShell sh_)
   where
     unsupportedShell = Lib.exitFailureWithMsg $
          "error: unable to determine your shell from $SHELL.\n"
       <> "Supported shells: bash, zsh, and fish."
+    gitNotFound = Lib.exitFailureWithMsg 
+      "error: Git not found, but is required for setup."
 
 -- | Creates an empty @~/.bk@ directory and initializes it as a git repo.
 createBKDir 
   :: FilePath -- ^ Path to the BK home directory.
   -> IO ()
 createBKDir wdir
-  = do i <- doesDirectoryExist wdir
-       if i
-       then do g <- isGitRepo wdir               
-               if g
-               then pure ()
-               else initWDir wdir
-       else do Lib.createDirectory wdir
-               initWDir wdir
+  = Lib.doesDirectoryExist wdir 
+  >>= (flip bool 
+       (isGitRepo wdir >>= flip when (initWDir wdir) . not)
+       $ do Lib.createDirectory wdir
+            initWDir wdir)
   where
     initWDir _wdir 
-      = initGitRepo _wdir
-          >>= \case
-              ExitSuccess -> pure ()
-              ExitFailure _ 
-                -> exitFailureWithMsg 
-                $ "error: failed to initialize "
+      = do let err = "error: failed to initialize "
                 <> DT.pack _wdir
                 <> " as a git repo." 
+           execCmd 
+             (initGitRepo _wdir)
+             err
+             $ do -- Create .gitignore 
+                  let ignores = ["completions/"]
+                  let err' = "error: failed to create"
+                          <> " .gitignore file."
+                  execCmd (ignoreGitRepo _wdir ignores)
+                          err'
+                  $ -- Commit .gitignore file. 
+                    do let msg  = "Adding .gitignore file."
+                       let err'' = "error: failed to "
+                                <> "commit .gitignore "
+                                <> "file."
+                       execCmd 
+                         (commitGitRepo _wdir msg)
+                         err''
+                       $ pure ()
 
 initializeWorkDir :: IO ()
 initializeWorkDir = do
@@ -90,8 +98,11 @@ initializeWorkDir = do
     bookmarkCSVFile <- bookmarkCSVFilePath
     createBKDir wdir
     bookmarkCSVFileExists <- Lib.doesFileExist bookmarkCSVFile
-    when (not bookmarkCSVFileExists) $
-      writeCSVFile bookmarkCSVFile emptyBKMap
+    if (not bookmarkCSVFileExists)
+    then writeCSVFile bookmarkCSVFile emptyBKMap
+         -- TODO: Add the CSV file to the repo.
+    else -- TODO: Check to make sure the CSV file is tracked by the repo.
+         undefined
 
 -- | Writes the completion script for the given shell and, for bash and zsh,
 -- adds blocks to the shell's rc file that load it and export @BK_PROFILE@.

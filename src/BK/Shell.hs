@@ -25,7 +25,9 @@ module BK.Shell (Shell(..)
                 ,switchGitRepo
                 ,doesBranchExistGitRepo
                 ,isBranchGitRepo
-                ,isGitRepo) where
+                ,isGitRepo
+                ,ignoreGitRepo
+                ,execCmd) where
 
 import Data.Text          (Text)
 import Data.Text          qualified as DT
@@ -41,6 +43,7 @@ import System.Environment (lookupEnv
 import BK.Config (Profile, profileEnvVar, parseProfile)
 import System.Info (os)
 import Data.Functor.Identity (Identity(..))
+import qualified BK.Lib as Lib
 
 -- | * Shells
 
@@ -138,6 +141,19 @@ runCmdInShell cmd inArgs
          pure $ case exitCode of
            ExitSuccess   -> Return  (DT.strip . DT.pack $ out)
            ExitFailure _ -> Failure (DT.strip . DT.pack $ err)         
+
+-- | Run a command that calls 'exitFailureWithMsg' on 'ExitFailure', but
+-- continues on 'ExitSuccess'.
+execCmd 
+  :: IO ExitCode -- ^ Command to run 
+  -> Text        -- ^ Error message on failure
+  -> IO ()       -- ^ Continuation on success
+  -> IO ()
+execCmd cmd errMsg cont
+  = cmd 
+  >>= \case 
+      ExitSuccess -> cont
+      ExitFailure _ -> Lib.exitFailureWithMsg errMsg
 
 -- | The user's shell, taken from @$SHELL@, falling back to @/bin/sh@.
 userShell :: IO FilePath
@@ -314,3 +330,14 @@ isGitRepo repoPath
        pure $ case o of
         Return _ -> True
         Failure _ -> False
+
+-- | Ignore the patterns in the input list in the given git repo.
+ignoreGitRepo 
+  :: FilePath -- ^ Path to the repo
+  -> [Text]   -- ^ Patterns to ignore
+  -> IO ExitCode
+ignoreGitRepo repoPath ignores
+  = do let contents = foldr (\i r -> i<>"\n"<>r) "" ignores       
+       let cmd = mkScopedVoidCmd repoPath 
+               $ "echo '"<>contents<>"' > .gitignore"
+       runVoidCmdInShell cmd []
