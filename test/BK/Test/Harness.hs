@@ -103,7 +103,7 @@ withHome :: TestShell -> ActionWith Env -> IO ()
 withHome ts act = withSystemTempDirectory "bk-home" $ \d ->
   canonicalizePath d >>= act . Env ts
 
--- | 'withHome', after a @bk init@ that accepts every prompt.
+-- | 'withHome', after a @bk --setup init@ that accepts every prompt.
 withInitHome :: TestShell -> ActionWith Env -> IO ()
 withInitHome ts act = withHome ts $ \e -> do
   initBk e >>= (`shouldExit` 0)
@@ -151,10 +151,10 @@ runWith interactive input e c = do
   where
     chomp = DT.dropWhileEnd (== '\n') . DT.pack
 
--- | @bk init@, accepting every prompt: the rc file blocks (not for fish,
--- which has none) and the default profile.
+-- | @bk --setup init@, accepting every prompt: the rc file blocks (not for
+-- fish, which has none) and the default profile.
 initBk :: Env -> IO Result
-initBk e = runIn e answers "bk init"
+initBk e = runIn e answers "bk --setup init"
   where
     answers | shellOf e == Fish = "\n"
             | otherwise         = "y\n\ny\n"
@@ -186,7 +186,7 @@ complete e ws = case shellOf e of
 
 -- * Where @bk@ puts things
 
--- | The rc file @bk init@ updates; fish has none.
+-- | The rc file @bk --setup init@ updates; fish has none.
 rcFile :: Env -> Maybe FilePath
 rcFile e = (envHome e </>) <$> case shellOf e of
   Bash | os == "darwin" -> Just ".bash_profile"
@@ -201,7 +201,7 @@ startupFile e = envHome e </> case shellOf e of
   Zsh  -> ".zshrc"
   Fish -> ".config/fish/config.fish"
 
--- | Where @bk init@ writes the completion script.
+-- | Where @bk --setup init@ writes the completion script.
 completionFile :: Env -> FilePath
 completionFile e = envHome e </> case shellOf e of
   Bash -> ".bk/completions/bk.bash"

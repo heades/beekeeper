@@ -26,7 +26,22 @@ import BK.BKMap (emptyBKMap)
 import Control.Monad (when)
 import BK.Config (bkHomeDir, progName, Profile (..), parseProfile)
 import BK.CSV (bookmarkCSVFilePath, writeCSVFile)
-import BK.Shell (Shell (..), detectShell, rcFilePath, envOr, isGitInstalled, isGitRepo, initGitRepo, ignoreGitRepo, commitGitRepo, seqCmd, addGitRepo, chainCmd, trackedGitRepo, isBranchNameValid, branchConstraintsText, branchGitRepo)
+import BK.Shell (Shell (..)
+                ,detectShell
+                ,rcFilePath
+                ,envOr
+                ,isGitInstalled
+                ,isGitRepo
+                ,initGitRepo
+                ,ignoreGitRepo
+                ,commitGitRepo
+                ,seqCmd
+                ,addGitRepo
+                ,chainCmd
+                ,trackedGitRepo
+                ,isBranchNameValid
+                ,branchConstraintsText
+                ,branchGitRepo)
 import Data.Functor.Identity (Identity (Identity))
 import Data.Bool (bool)
 import qualified BK.Config as Lib
@@ -188,7 +203,8 @@ setupProfile repoPath = do
                             ("error: failed to create the profile branch "<>n)
                             $ putStrLn
                               $ "Profile '"<>DT.unpack n<>"' created.\n"
-                              <> "After setup completes use `bk profile switch "
+                              <> "After setup completes use "
+                              <> "`bk --profile switch "
                               <> DT.unpack n<>"` to switch to your new profile."
 
 -- | Asks the user for a profile name. An empty answer or end of input selects
@@ -281,7 +297,8 @@ completionsBlock sh = RcBlock
   }
   where
     completionLines Bash =
-      [ "[ -f \"$HOME/.bk/completions/bk.bash\" ] && source \"$HOME/.bk/completions/bk.bash\"" ]
+      [ "[ -f \"$HOME/.bk/completions/bk.bash\" ] && "
+        <> "source \"$HOME/.bk/completions/bk.bash\"" ]
     completionLines Zsh =
       [ "fpath=(\"$HOME/.bk/completions\" $fpath)"
         -- Run compinit only if the user's config hasn't already.

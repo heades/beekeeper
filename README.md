@@ -10,7 +10,7 @@ create for them. The following video illustrates Beekeeper's features:
 # Installation
 
 Installing Beekeeper takes two steps: build and install the `bk` executable,
-then run `bk init` once to set it up.
+then run `bk --setup init` once to set it up.
 
 ## Building and installing
 
@@ -31,7 +31,7 @@ Make sure the directory `stack install` copies `bk` into (usually
 Before using Beekeeper for the first time run:
 
 ```.bash
-bk init
+bk --setup init
 ```
 
 This does the following:
@@ -53,10 +53,10 @@ This does the following:
 
 Restart your shell afterwards to turn on completions.
 
-It is safe to run `bk init` again, for example after upgrading Beekeeper or
-switching shells. It regenerates the completion script, never overwrites your
-bookmarks file, and only asks about the startup file if the Beekeeper block is
-not already there.
+It is safe to run `bk --setup init` again, for example after upgrading
+Beekeeper or switching shells. It regenerates the completion script, never
+overwrites your bookmarks file, and only asks about the startup file if the
+Beekeeper block is not already there.
 
 ## Where Beekeeper keeps its data
 
@@ -205,9 +205,9 @@ to show the currently installed version.
 # Contributing
 ## Testing
 
-Shell integration tests live in `test/shell`. They run `bk init`, bookmarks, and
-aliases against real bash, zsh, and fish shells, each starting from a fresh,
-empty `HOME`. The easiest way to run them is in Docker, which builds `bk` and
+Shell integration tests live in `test/shell`. They run `bk --setup init`,
+bookmarks, and aliases against real bash, zsh, and fish shells, each starting
+from a fresh, empty `HOME`. The easiest way to run them is in Docker, which builds `bk` and
 installs all three shells for you:
 
 ```.bash

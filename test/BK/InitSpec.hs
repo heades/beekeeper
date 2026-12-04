@@ -1,4 +1,4 @@
--- | Specs for @bk init@.
+-- | Specs for @bk --setup init@.
 module BK.InitSpec (spec) where
 
 import Control.Monad    (forM_, unless, when)
@@ -18,7 +18,7 @@ spec ts = describe "init" $ do
     it "uninitialized bk refuses to run" $ \e -> do
       r <- run e "bk list"
       r `shouldExit` 1
-      r `errHas` "bk uninitialized, run `bk init`."
+      r `errHas` "bk uninitialized, run `bk --setup init`."
       doesPathExist (envHome e </> ".bk") `shouldReturn` False
 
     it "creates bookmarks file and completions" $ \e -> do
@@ -59,7 +59,7 @@ spec ts = describe "init" $ do
       let rcT = DT.pack rc
       -- The default profile is taken; then "maybe" re-prompts and "n"
       -- declines.
-      r <- runIn e "\nmaybe\nn\n" "bk init"
+      r <- runIn e "\nmaybe\nn\n" "bk --setup init"
       r `shouldExit` 0
       DT.count "[Y/n]" (out r) `shouldBe` 2
       r `outHas` ("Left " <> rcT <> " unchanged. To enable completions")
@@ -71,13 +71,13 @@ spec ts = describe "init" $ do
 
     it "custom profile" $ \e -> do
       -- An invalid name re-prompts; "work" is accepted.
-      r <- runIn e (if fish then "bad name\nwork\n" else "bad name\nwork\ny\n") "bk init"
+      r <- runIn e (if fish then "bad name\nwork\n" else "bad name\nwork\ny\n") "bk --setup init"
       r `shouldExit` 0
       r `outHas` branchConstraintsText
       DT.count "Add a profile [default]" (out r) `shouldBe` 2
 
     it "unsupported shell fails" $ \e -> do
-      r <- run e "SHELL=/bin/sh bk init"
+      r <- run e "SHELL=/bin/sh bk --setup init"
       r `shouldExit` 1
       r `errHas` "unable to determine your shell from $SHELL"
       r `errHas` "Supported shells: bash, zsh, and fish."
@@ -94,7 +94,7 @@ spec ts = describe "init" $ do
 
     it "rerun is idempotent" $ \e -> do
       _ <- bookmark e "keepme" "/tmp"
-      r <- runIn e "\n" "bk init"
+      r <- runIn e "\n" "bk --setup init"
       r `shouldExit` 0
       r `outLacks` "[Y/n]"
       forM_ (rcFile e) $ \rc -> do

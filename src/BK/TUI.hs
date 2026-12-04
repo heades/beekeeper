@@ -17,7 +17,7 @@ import System.Exit        (exitFailure
 import Data.Time.Calendar (Day)
 import Data.Time          (getCurrentTime
                           ,UTCTime (..))
-import Control.Monad      (void, when)
+import Control.Monad      (when)
 
 import Options.Applicative  qualified as OptA
 import Data.Attoparsec.Text qualified as Atto
@@ -45,31 +45,60 @@ import BK.BKMap  (BKType (..)
 
 import BK.Lib    qualified as Lib
 import Data.Char qualified as DC
-import BK.CSV (readBookmarksCSVFile, bookmarkCSVFilePath, readCSVFile, writeCSVFile)
-import BK.Config (progVersion, progName)
-import BK.Setup (initBK)
-import BK.Shell (runVoidCmdInShell)
+import BK.CSV    (readBookmarksCSVFile
+                 ,bookmarkCSVFilePath
+                 ,readCSVFile
+                 ,writeCSVFile)
+import BK.Config (progVersion
+                 ,progName
+                 ,Profile
+                 ,parseProfile)
+import BK.Setup  (initBK)
+import BK.Shell  (runVoidCmdInShell
+                 ,isBranchNameValid
+                 ,branchConstraintsText)
 
 --
 -- * Option parsing
 --
 
 data MapOption
-    = OptAddBK BKType Text Text -- ^ Option "add" handles both bookmarks and aliases.
-    | OptRenameBK Text Text     -- ^ Option "rename" handles renaming a bookmark/alias.
-    | OptRunBK Text [Text]      -- ^ Option "run" handles running a bookmark with arguments.
-    | OptRemoveBK Text          -- ^ Option "remove" handles removing a bookmark/alias.
-    | OptFindBK Text            -- ^ Option "find" searches for a bookmark.
-    | OptList                   -- ^ Option "list" outputs all bookmarks and aliases to the terminal.
-    | OptBookmarks              -- ^ Option "bookmarks" outputs all bookmarks to the terminal.
-    | OptAliases                -- ^ Option "aliases" outputs all aliases to the terminal.
-    | OptRecentsBK              -- ^ Option "recents" outputs the recently added bookmarks and aliases to the terminal.
+    = OptAddBK BKType Text Text
+    -- ^ Option "add" handles both bookmarks and aliases.
+    | OptRenameBK Text Text
+    -- ^ Option "rename" handles renaming a bookmark/alias.
+    | OptRunBK Text [Text]
+    -- ^ Option "run" handles running a bookmark with arguments.
+    | OptRemoveBK Text
+    -- ^ Option "remove" handles removing a bookmark/alias.
+    | OptFindBK Text
+    -- ^ Option "find" searches for a bookmark.
+    | OptList
+    -- ^ Option "list" outputs all bookmarks and aliases to the terminal.
+    | OptBookmarks
+    -- ^ Option "bookmarks" outputs all bookmarks to the terminal.
+    | OptAliases
+    -- ^ Option "aliases" outputs all aliases to the terminal.
+    | OptRecentsBK
+    -- ^ Option "recents" outputs the recently added bookmarks and aliases to
+    -- the terminal.
+    deriving Show
+
+-- | Options under the @--setup@ flag.
+data SetupOption
+    = OptSetupInit              -- ^ Option "--setup init" sets up bk.
+    deriving Show
+
+-- | Options under the @--profile@ flag.
+data ProfileOption
+    = OptProfileSwitch Profile  -- ^ Option "--profile switch" changes profile.
     deriving Show
 
 -- | All available command-line options.
 data BKOption
     = MapOpt MapOption          -- ^ Options for manipulating the map.
-    | OptInit                   -- ^ Option "init"  initializes bk.
+    | SetupOpt SetupOption      -- ^ Options for setting up bk.
+    | ProfileOpt ProfileOption  -- ^ Options for managing profiles.
     deriving Show
 
 --
@@ -88,7 +117,8 @@ assignParser = do
     return $ (label,target)
 
 -- | Parses a bookmark label.
--- Labels must start with a letter and then be alpha-numeric with the addition of @_@ and @-@.
+-- Labels must start with a letter and then be alpha-numeric with the addition
+-- of @_@ and @-@.
 labelParser :: Atto.Parser Text
 labelParser = do
     startChar <- Atto.take 1
@@ -110,6 +140,13 @@ targetParser = Atto.takeText
 labelArg :: OptA.ReadM Text
 labelArg = OptA.eitherReader $ Atto.parseOnly labelParser . DT.pack
 
+-- | Parses a profile name. Names must be valid git branch names.
+profileArg :: OptA.ReadM Profile
+profileArg = OptA.eitherReader $ \(DT.pack -> name) ->
+    if isBranchNameValid name
+    then Right $ parseProfile name
+    else Left  $ DT.unpack branchConstraintsText
+
 -- | Parses an "add" option (`OptAddBK`) from an assignment argument.
 optAddBKParser
     :: BKType -- ^ Type of the bookmark being added
@@ -127,7 +164,8 @@ optAddBKParser bkType = do
 bkAddBkParser
     :: BKType -- ^ Type of the bookmark being added
     -> OptA.Parser BKOption
-bkAddBkParser bkType = OptA.argument (parser bkType) (OptA.metavar "LABEL=TARGET")
+bkAddBkParser bkType
+    = OptA.argument (parser bkType) (OptA.metavar "LABEL=TARGET")
     where
         parser :: BKType -> OptA.ReadM BKOption
         parser bkType = OptA.eitherReader
@@ -154,7 +192,9 @@ bkRemoveCmdParser :: OptA.Parser BKOption
 bkRemoveCmdParser
     = MapOpt
     <$> OptRemoveBK
-    <$> OptA.argument labelArg (OptA.metavar "LABEL" <> OptA.completer (OptA.mkCompleter completeLabel))
+    <$> OptA.argument labelArg
+          (OptA.metavar "LABEL"
+        <> OptA.completer (OptA.mkCompleter completeLabel))
 
 -- | Parses the arguments to the @rename@ command.
 bkRenameCmdParser :: OptA.Parser BKOption
@@ -189,16 +229,37 @@ bkListAliasesCmdParser = pure $ MapOpt OptAliases
 bkRecentsParser :: OptA.Parser BKOption
 bkRecentsParser = pure $ MapOpt OptRecentsBK
 
--- | Parses the @init@ command.
-bkInitBkParser :: OptA.Parser BKOption
-bkInitBkParser = pure OptInit
+-- | Parses the @--setup@ flag and its subcommands.
+bkSetupOptParser :: OptA.Parser BKOption
+bkSetupOptParser
+    = OptA.flag' () (OptA.long "setup" <> OptA.help "Set up bk")
+   *> (SetupOpt <$> OptA.hsubparser
+        (OptA.command "init" (OptA.info (pure OptSetupInit)
+                             (OptA.progDesc "Set up bk"))))
+
+-- | Parses the @--profile@ flag and its subcommands.
+bkProfileOptParser :: OptA.Parser BKOption
+bkProfileOptParser
+    = OptA.flag' () (OptA.long "profile" <> OptA.help "Manage profiles")
+   *> (ProfileOpt <$> OptA.hsubparser
+        (OptA.command "switch" (OptA.info bkProfileSwitchParser
+                               (OptA.progDesc "Switch to a profile"))))
+
+-- | Parses the arguments to @--profile switch@.
+bkProfileSwitchParser :: OptA.Parser ProfileOption
+bkProfileSwitchParser
+    = OptProfileSwitch
+   <$> OptA.argument profileArg (OptA.metavar "NAME")
 
 -- | Parses the various command-line options.
+--
+-- The @--setup@ and @--profile@ parsers must come after 'bkRunCmdParser':
+-- optparse-applicative hands a bare word to the leftmost alternative that
+-- accepts it, even one whose required flag is missing. Placed earlier, their
+-- subcommands would capture @bk init@ or @bk switch@ instead of @run@.
 bkCmdParser :: OptA.Parser BKOption
 bkCmdParser = OptA.hsubparser
- (  OptA.command "init"      (OptA.info bkInitBkParser
-                             (OptA.progDesc "Initialize bk's configuration"))
- <> OptA.command "bookmark"  (OptA.info (bkAddBkParser BKBookmark)
+ (  OptA.command "bookmark"  (OptA.info (bkAddBkParser BKBookmark)
                              (OptA.progDesc "Add a bookmark"))
  <> OptA.command "alias"     (OptA.info (bkAddBkParser BKAlias)
                              (OptA.progDesc "Add an alias"))
@@ -218,6 +279,8 @@ bkCmdParser = OptA.hsubparser
                              (OptA.progDesc "Lists all aliases"))
  )
  OptA.<|> bkRunCmdParser       -- run is the default when no commands are given.
+ OptA.<|> bkSetupOptParser     -- Must follow run; see above.
+ OptA.<|> bkProfileOptParser   -- Must follow run; see above.
  OptA.<|> bkRecentsParser      -- No options or arguments, then show recents.
 
 -- | Generates the various additional options and messages using the command
@@ -236,9 +299,15 @@ bkOpts
 -- * Option Handlers
 --
 
--- | Handles initialization.
-handleOptInit :: IO ()
-handleOptInit = void initBK
+-- | Handles any command under @--setup@.
+handleSetupOpt :: SetupOption -> IO ()
+handleSetupOpt OptSetupInit = initBK
+
+-- | Handles any command under @--profile@. Not implemented yet.
+handleProfileOpt :: ProfileOption -> IO ()
+handleProfileOpt (OptProfileSwitch _)
+    = Lib.exitFailureWithMsg
+      "error: `bk --profile switch` is not implemented yet."
 
 -- | Handles any command that manipulates the map.
 handleMapOpt
@@ -247,8 +316,10 @@ handleMapOpt
     -> IO (Maybe BKMap)
 handleMapOpt OptRecentsBK        bkMap = handleRecentsbk bkMap
 handleMapOpt OptList             bkMap = handleListBookmarks Nothing bkMap
-handleMapOpt OptBookmarks        bkMap = handleListBookmarks (Just BKBookmark) bkMap
-handleMapOpt OptAliases          bkMap = handleListBookmarks (Just BKAlias) bkMap
+handleMapOpt OptBookmarks        bkMap
+    = handleListBookmarks (Just BKBookmark) bkMap
+handleMapOpt OptAliases          bkMap
+    = handleListBookmarks (Just BKAlias) bkMap
 handleMapOpt (OptAddBK ty l t)   bkMap = handleAddbk ty l t bkMap
 handleMapOpt (OptFindBK l)       bkMap = handleFindbk l bkMap
 handleMapOpt (OptRunBK l args)   bkMap = handleRunbk l args bkMap
@@ -275,13 +346,18 @@ handleAddbk ty l t csvContents = do
         handleAddbk' :: BKType -> Text -> Text -> Day -> BKMap -> IO BKMap
         handleAddbk' typebk labelbk targetbk createdbk csvContents
             = either
-                (\errMsg -> Lib.putStrLnStdErr ("error: "<>errMsg) >> return csvContents)
+                (\errMsg -> Lib.putStrLnStdErr ("error: "<>errMsg)
+                         >> return csvContents)
                 (\b -> do homedir <- Lib.getHomeDirectory
                           either
-                              (\errMsg -> do Lib.putStrLnStdErr $ "error: " <> errMsg
+                              (\errMsg -> do Lib.putStrLnStdErr
+                                               $ "error: " <> errMsg
                                              exitFailure)
                               (\updatedMap ->
-                                  do putStrLn $ "created " <> DT.unpack (showBKType typebk)  <> " \"" <> (DT.unpack labelbk) <> "\""
+                                  do putStrLn
+                                       $ "created "
+                                      <> DT.unpack (showBKType typebk)
+                                      <> " \"" <> (DT.unpack labelbk) <> "\""
                                      return updatedMap)
                               $ addBookmark b homedir csvContents)
               $ bookmark typebk labelbk targetbk createdbk createdbk
@@ -315,9 +391,13 @@ handleRenamebk
 handleRenamebk old_labelbk new_labelbk bkMap = do
         let mNewMap = renameBookmark old_labelbk new_labelbk bkMap
         case mNewMap of
-            Just newMap -> do putStrLn . DT.unpack $ "renamed " <> Lib.dq_text old_labelbk <> " to " <> Lib.dq_text new_labelbk
+            Just newMap -> do putStrLn . DT.unpack
+                                $ "renamed " <> Lib.dq_text old_labelbk
+                               <> " to " <> Lib.dq_text new_labelbk
                               pure . Just $ newMap
-            Nothing -> do Lib.putStrLnStdErr $ "error: bookmark " <> Lib.dq_text old_labelbk <> " couldn't be found."
+            Nothing -> do Lib.putStrLnStdErr
+                            $ "error: bookmark " <> Lib.dq_text old_labelbk
+                           <> " couldn't be found."
                           pure Nothing
 
 -- | Handler for the @run@ option.
@@ -397,11 +477,12 @@ mainHandler opt
                    updatedMapM
              exitSuccess
             else print errs >> exitFailure
-         Lib.exitFailureWithMsg $ "bk uninitialized, run `bk init`."
+         Lib.exitFailureWithMsg $ "bk uninitialized, run `bk --setup init`."
 
 -- | The main loop.
 -- This is called by the `Main` module.
 mainLoop ::  IO ()
 mainLoop = OptA.execParser bkOpts >>= \case
-    OptInit    -> handleOptInit
-    MapOpt opt -> mainHandler opt
+    SetupOpt opt   -> handleSetupOpt opt
+    ProfileOpt opt -> handleProfileOpt opt
+    MapOpt opt     -> mainHandler opt
