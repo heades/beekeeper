@@ -1,20 +1,16 @@
-# Builds bk on top of the GHC/cabal base image and runs the shell
-# integration tests (test/shell) against bash, zsh, and fish.
+# Builds bk and its test suite under every GHC in $GHC_VERSIONS (see
+# Docker.base), then runs the suite under each.
 #
 # Build context is the repository root (see compose.yaml).
 #
-#   docker compose run --rm bk            # all shells
-#   docker compose run --rm bk fish       # just fish
-#   docker compose run --rm bk zsh bash   # a subset, in that order
+#   docker compose run --rm bk            # every GHC
+#   docker compose run --rm bk 9.10.3     # just one
 
 # `bk-base` is the image built from Docker.base. compose.yaml binds this name to
 # the `base` service so it is always built first.
 FROM bk-base
 
-# GHC used to build bk; any version installed in Docker.base works.
-ARG GHC_VERSION=9.10.3
-
-# The shells under test (bash is already in the base image).
+# The shells the integration specs run bk in (bash is already in the base image).
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
         zsh \
@@ -25,19 +21,17 @@ RUN apt-get update && \
 WORKDIR /src
 
 # Build dependencies in their own layer so editing bk's sources doesn't
-# rebuild them. (`lib:bk`, not `exe:bk`: the executable depends on bk's own
-# library, which can't be built until the sources are copied in.)
+# rebuild them.
 COPY bk.cabal LICENSE README.md Setup.hs ./
-RUN cabal build -w ghc-${GHC_VERSION} --only-dependencies lib:bk
+RUN for v in ${GHC_VERSIONS}; do \
+      cabal build -w "ghc-$v" -f debug --enable-tests --only-dependencies all || exit 1; \
+    done
 
-# Build bk and put it on the PATH.
 COPY app ./app
 COPY src ./src
-RUN cabal build -w ghc-${GHC_VERSION} exe:bk && \
-    cp "$(cabal list-bin -w ghc-${GHC_VERSION} exe:bk)" /usr/local/bin/bk
+COPY test ./test
+RUN for v in ${GHC_VERSIONS}; do \
+      cabal build -w "ghc-$v" -f debug --enable-tests all || exit 1; \
+    done
 
-# Copy the tests last so editing them doesn't rebuild bk.
-COPY test/shell /bk-tests
-
-ENTRYPOINT ["bash", "/bk-tests/run.sh"]
-CMD ["bash", "zsh", "fish"]
+ENTRYPOINT ["bash", "/src/test/ghcs.sh"]

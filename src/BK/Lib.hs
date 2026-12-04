@@ -6,6 +6,7 @@ module BK.Lib
     textUTF8ToByteString,
     stringUTF8ToByteString,
     expandHomeDirectory,
+    relativeWithin,
     lazyByteStringToByteString,
     putStrLnStdOut,
     putStrLnStdErr,
@@ -117,6 +118,23 @@ expandHomeDirectory homedir (System.FP.normalise->path)
     | ['~',System.FP.pathSeparator] `isPrefixOf` path = homedir </> (drop 2 path)
     | "~" `isPrefixOf` path = homedir </> (drop 1 path)
 expandHomeDirectory _ path = path
+
+-- | The path of @file@ relative to the directory @dir@, or 'Nothing' when
+-- it's outside @dir@ (or is @dir@ itself). @file@ may be relative to @dir@
+-- or absolute. Both are canonicalized, so @..@, symlinks and different
+-- absolute spellings of @dir@ resolve the same way on every platform.
+relativeWithin
+    :: FilePath               -- ^ Directory
+    -> FilePath               -- ^ File, relative to the directory or absolute
+    -> IO (Maybe FilePath)
+relativeWithin dir file
+    = do dir'  <- System.Dir.canonicalizePath dir
+         file' <- System.Dir.canonicalizePath (dir </> file)
+         let rel = System.FP.makeRelative dir' file'
+         pure $ if System.FP.isRelative rel
+                   && not (System.FP.equalFilePath rel ".")
+                then Just rel
+                else Nothing
 
 -- Booleans:
 

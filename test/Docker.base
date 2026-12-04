@@ -27,8 +27,10 @@ RUN apt-get update && \
 # Setup GHCup + Cabal:
 RUN curl --proto '=https' --tlsv1.2 -sSf https://get-ghcup.haskell.org | BOOTSTRAP_HASKELL_NONINTERACTIVE=1 BOOTSTRAP_HASKELL_MINIMAL=1 BOOTSTRAP_HASKELL_INSTALL_NO_STACK=0 BOOTSTRAP_HASKELL_INSTALL_NO_STACK_HOOK=0 sh
 
-# Install the GHCs:
-RUN /root/.ghcup/bin/ghcup --cache install ghc 9.10.3
+# Install the GHCs the test suite runs under:
+ARG GHC_VERSIONS="9.10.3 9.12.4 9.14.1"
+RUN for v in ${GHC_VERSIONS}; do /root/.ghcup/bin/ghcup --cache install ghc "$v" || exit 1; done
+ENV GHC_VERSIONS=${GHC_VERSIONS}
 
 # Install Cabal:
 RUN /root/.ghcup/bin/ghcup --cache install cabal 3.18.2.0

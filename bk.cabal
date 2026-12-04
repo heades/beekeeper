@@ -61,7 +61,13 @@ common exe-depends
 common test-depends
    build-depends:
     ,bk
-    ,cassava >=0.5.4 && <0.5.5
+    ,cassava              >=0.5.4     && <0.5.5
+    ,hspec                >=2.11      && <2.12
+    ,temporary            >=1.3       && <1.4
+    ,directory            >=1.3.8     && <1.4
+    ,filepath             >=1.5       && <1.6
+    ,process              >=1.4       && <1.7
+    ,text                 >=2.1       && <3
 
 common prod-ghc-flags
   if !flag(debug)
@@ -136,6 +142,7 @@ executable bk
 
 test-suite bk-test
   import: 
+    ,extensions
     ,base
     ,test-depends
     ,ghc-flags
@@ -144,8 +151,19 @@ test-suite bk-test
   main-is: Spec.hs
   other-modules:
       Paths_bk
+      BK.AliasSpec
+      BK.BookmarkSpec
+      BK.InitSpec
+      BK.ShellSpec
+      BK.Test.Harness
   autogen-modules:
       Paths_bk
   hs-source-dirs:
       test
+  -- Builds bk and puts it on the PATH for the integration specs.
+  build-tool-depends:
+      bk:bk
+  default-extensions:
+      ImportQualifiedPost
+    , OverloadedStrings
   default-language: Haskell2010

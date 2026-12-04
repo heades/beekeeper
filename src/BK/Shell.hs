@@ -21,12 +21,13 @@ module BK.Shell (Shell(..)
                 ,pushGitRepo
                 ,cloneGitRepo
                 ,branchGitRepo
-                ,currentBranchGitRepo                
+                ,currentBranchGitRepo
                 ,switchGitRepo
                 ,doesBranchExistGitRepo
                 ,isBranchGitRepo
                 ,isGitRepo
                 ,ignoreGitRepo
+                ,trackedGitRepo
                 ,execCmd) where
 
 import Data.Text          (Text)
@@ -63,8 +64,8 @@ detectShell = parseShell . maybe "" takeFileName <$> lookupEnv "SHELL"
     parseShell "fish" = Just Fish
     parseShell _      = Nothing
 
--- | Runs a command in the users shell. 
-runVoidCmdInShell 
+-- | Runs a command in the users shell.
+runVoidCmdInShell
     :: Text         -- ^ Command
     -> [Text]       -- ^ Command's arguments
     -> IO ExitCode
@@ -84,19 +85,19 @@ runVoidCmdInShell cmd inArgs
              (argRef, zeroArg)
                  | isFish    = (" $argv",  [])
                  | otherwise = (" \"$@\"", ["bk"])
-             script = DT.unpack cmd <> argRef             
+             script = DT.unpack cmd <> argRef
              -- macOS Terminal's session save/restore would print
              -- to stdout and share the parent tab's history file.
              childEnv = ("SHELL_SESSIONS_DISABLE","1")
                          : filter ((/= "SHELL_SESSIONS_DISABLE") . fst) curEnv
-             args = (["-i", "-c", script] 
-               <> zeroArg 
+             args = (["-i", "-c", script]
+               <> zeroArg
                <> map DT.unpack inArgs)
              cp = (proc sh args)
                         {delegate_ctlc = True
                         ,env           = Just childEnv }
          (_,_,_,ph) <- createProcess cp
-         waitForProcess ph 
+         waitForProcess ph
 
 -- | The output of a command executed in the users shell.
 data CMDOutput
@@ -105,8 +106,8 @@ data CMDOutput
   | Failure Text
   -- ^ Execution unsuccessful with the contents of @stderr@.
 
--- | Runs a command in the users shell. 
-runCmdInShell 
+-- | Runs a command in the users shell.
+runCmdInShell
     :: Text         -- ^ Command
     -> [Text]       -- ^ Command's arguments
     -> IO CMDOutput
@@ -126,13 +127,13 @@ runCmdInShell cmd inArgs
              (argRef, zeroArg)
                  | isFish    = (" $argv",  [])
                  | otherwise = (" \"$@\"", ["bk"])
-             script = DT.unpack cmd <> argRef             
+             script = DT.unpack cmd <> argRef
              -- macOS Terminal's session save/restore would print
              -- to stdout and share the parent tab's history file.
              childEnv = ("SHELL_SESSIONS_DISABLE","1")
                          : filter ((/= "SHELL_SESSIONS_DISABLE") . fst) curEnv
-             args = (["-i", "-c", script] 
-               <> zeroArg 
+             args = (["-i", "-c", script]
+               <> zeroArg
                <> map DT.unpack inArgs)
              cp = (proc sh args)
                         {delegate_ctlc = True
@@ -140,18 +141,18 @@ runCmdInShell cmd inArgs
          (exitCode, out, err) <- readCreateProcessWithExitCode cp ""
          pure $ case exitCode of
            ExitSuccess   -> Return  (DT.strip . DT.pack $ out)
-           ExitFailure _ -> Failure (DT.strip . DT.pack $ err)         
+           ExitFailure _ -> Failure (DT.strip . DT.pack $ err)
 
 -- | Run a command that calls 'exitFailureWithMsg' on 'ExitFailure', but
 -- continues on 'ExitSuccess'.
-execCmd 
-  :: IO ExitCode -- ^ Command to run 
+execCmd
+  :: IO ExitCode -- ^ Command to run
   -> Text        -- ^ Error message on failure
   -> IO ()       -- ^ Continuation on success
   -> IO ()
 execCmd cmd errMsg cont
-  = cmd 
-  >>= \case 
+  = cmd
+  >>= \case
       ExitSuccess -> cont
       ExitFailure _ -> Lib.exitFailureWithMsg errMsg
 
@@ -178,7 +179,7 @@ envOr var def = do
 
 -- | The profile set in the environment, if @BK_PROFILE@ is set and non-empty.
 lookupProfile :: IO (Maybe Profile)
-lookupProfile = do val <- readEnvVar profileEnvVar 
+lookupProfile = do val <- readEnvVar profileEnvVar
                    pure . fmap parseProfile $ val
 
 -- | The rc file to update, if the shell needs one.
@@ -198,100 +199,100 @@ rcFilePath _ Fish = pure Nothing
 
 -- | Determine if Git is installed in the users shell.
 isGitInstalled :: IO Bool
-isGitInstalled 
-    = do ec <- runVoidCmdInShell "which git >/dev/null 2&>1" []
-         pure $ case ec of 
+isGitInstalled
+    = do ec <- runVoidCmdInShell "which git >/dev/null 2>&1" []
+         pure $ case ec of
                     ExitSuccess -> True
                     _ -> False
 
 -- | Create a shell command whose stdout + stderr is piped to @\/dev\/null@.
 mkVoidCmd :: Text -> Text
-mkVoidCmd cmd 
-  = "("<>cmd<>") >/dev/null 2&>1"
+mkVoidCmd cmd
+  = "("<>cmd<>") >/dev/null 2>&1"
 
 -- | Create a shell command for changing into the given directory, running the
 -- command in the given directory, and piping stdout and stderr to
 -- @\/dev\/null@.
 mkScopedVoidCmd :: FilePath -> Text -> Text
-mkScopedVoidCmd (DT.pack->repoPath) cmd 
+mkScopedVoidCmd (DT.pack->repoPath) cmd
   = mkVoidCmd $ "cd "<>repoPath<>" && "<>cmd
 
 -- | Create a shell command for changing into the given directory and running
 -- the command in the given directory.
 mkScopedCmd :: FilePath -> Text -> Text
-mkScopedCmd (DT.pack->repoPath) cmd 
+mkScopedCmd (DT.pack->repoPath) cmd
   = "cd "<>repoPath<>" && "<>cmd
 
 -- | Initialize a Git repository at the given directory. If the given directory
--- doesn't exist then Git will create it on initialize. 
+-- doesn't exist then Git will create it on initialize.
 initGitRepo :: FilePath -> IO ExitCode
-initGitRepo 
-  (DT.pack->repoPath) = flip runVoidCmdInShell [] 
-            $ "git init "<>repoPath<>" >/dev/null 2&>1"           
+initGitRepo
+  (DT.pack->repoPath) = flip runVoidCmdInShell []
+            $ "git init "<>repoPath<>" >/dev/null 2>&1"
 
 -- | Stage the changes of the given files in the given repo.
-addGitRepo 
+addGitRepo
   :: FilePath    -- ^ Path to repo
   -> [FilePath]  -- ^ List of files to stage
   -> IO ExitCode
 addGitRepo repoPath unstagedFiles
-  = do let unstagedFilesT = foldr (\x r -> DT.pack x <> " " <> r) 
-                                  "" 
+  = do let unstagedFilesT = foldr (\x r -> DT.pack x <> " " <> r)
+                                  ""
                                   unstagedFiles
-       flip runVoidCmdInShell [] 
-        . mkScopedVoidCmd repoPath 
+       flip runVoidCmdInShell []
+        . mkScopedVoidCmd repoPath
         $ "git add "<>unstagedFilesT
 
 -- | Commit **staged** changes at the given Git repo. No changes are applied if
 -- there are no staged changes.
-commitGitRepo 
+commitGitRepo
   :: FilePath -- ^ Path to repo
   -> Text     -- ^ Commit message
   -> IO ExitCode
-commitGitRepo repoPath message 
-  = flip runVoidCmdInShell [] 
+commitGitRepo repoPath message
+  = flip runVoidCmdInShell []
       $ mkScopedVoidCmd repoPath $ "git commit -m \""<>message<>"\""
 
 -- | Push to remote @origin@ in the given repository.
-pushGitRepo 
+pushGitRepo
   :: FilePath    -- ^ Path to repo.
   -> IO ExitCode
 pushGitRepo repoPath
-  = flip runVoidCmdInShell [] 
+  = flip runVoidCmdInShell []
       $ mkScopedVoidCmd repoPath $ "git push"
 
 -- | Clone a Git repository into the given directory.
 cloneGitRepo :: FilePath -> Text -> IO ExitCode
-cloneGitRepo (DT.pack->repoPath) remoteUrl 
+cloneGitRepo (DT.pack->repoPath) remoteUrl
   = flip runVoidCmdInShell []
-      $ "git clone -- "<>remoteUrl<>" "<>repoPath<>" >/dev/null 2&>1"
+      $ "git clone -- "<>remoteUrl<>" "<>repoPath<>" >/dev/null 2>&1"
 
 -- | Create a branch in the given repo.
-branchGitRepo 
+branchGitRepo
   :: FilePath -- ^ Path to the repo
   -> Text     -- ^ Branch name
   -> IO ExitCode
-branchGitRepo repoPath name 
+branchGitRepo repoPath name
   = flip runVoidCmdInShell []
-      $ mkScopedVoidCmd repoPath 
+      $ mkScopedVoidCmd repoPath
       $ "git branch "<>name
 
 -- | Switch to a branch in the given repo.
-switchGitRepo 
+switchGitRepo
   :: FilePath -- ^ Path to the repo
   -> Text     -- ^ Branch name
   -> IO ExitCode
-switchGitRepo repoPath name 
+switchGitRepo repoPath name
   = flip runVoidCmdInShell []
-      $ mkScopedVoidCmd repoPath 
+      $ mkScopedVoidCmd repoPath
       $ "git switch "<>name
 
--- | Get the current checked out branch in the given repo. 
+-- | Get the current checked out branch in the given repo.
 currentBranchGitRepo
   :: FilePath          -- ^ Path to the repo
   -> IO CMDOutput
 currentBranchGitRepo repoPath
-  = flip runCmdInShell [] 
+  = flip runCmdInShell []
       $ mkScopedCmd repoPath "git branch --show-current"
 
 -- | Does the given branch exist in the repo.
@@ -300,7 +301,7 @@ doesBranchExistGitRepo
   -> Text
   -> IO Bool
 doesBranchExistGitRepo repoPath name
-  = do let cmd = mkScopedCmd repoPath 
+  = do let cmd = mkScopedCmd repoPath
                $ "git --no-pager branch --list "<>name
        o <- flip runCmdInShell [] cmd
        pure $ case o of
@@ -308,7 +309,7 @@ doesBranchExistGitRepo repoPath name
         Failure _ -> False
 
 -- | Is the current checked out branch the given name.
-isBranchGitRepo 
+isBranchGitRepo
   :: FilePath -- ^ Path to the repo
   -> Text     -- ^ Name of the branch
   -> IO Bool
@@ -323,7 +324,7 @@ isGitRepo
   :: FilePath
   -> IO Bool
 isGitRepo repoPath
-  = do let cmd = "cd "<>(DT.pack repoPath)<>" && git" 
+  = do let cmd = "cd "<>(DT.pack repoPath)<>" && git"
        let args = ["rev-parse"
                   ,"--is-inside-work-tree"]
        o <- runCmdInShell cmd args
@@ -332,12 +333,39 @@ isGitRepo repoPath
         Failure _ -> False
 
 -- | Ignore the patterns in the input list in the given git repo.
-ignoreGitRepo 
+ignoreGitRepo
   :: FilePath -- ^ Path to the repo
   -> [Text]   -- ^ Patterns to ignore
   -> IO ExitCode
 ignoreGitRepo repoPath ignores
-  = do let contents = foldr (\i r -> i<>"\n"<>r) "" ignores       
-       let cmd = mkScopedVoidCmd repoPath 
+  = do let contents = foldr (\i r -> i<>"\n"<>r) "" ignores
+       let cmd = mkScopedVoidCmd repoPath
                $ "echo '"<>contents<>"' > .gitignore"
        runVoidCmdInShell cmd []
+
+-- | Determine if a list of files are tracked by the given git repo. Each file
+-- must be either relative to the repo or an absolute path ending inside it.
+-- Returns @Right@ with one 'Bool' per file, in the same order: 'True' (tracked)
+-- or 'False' (untracked, missing, or outside the repo). Files outside the repo,
+-- including the repo root itself, are reported 'False' without running Git.
+-- Stops at the first file where Git fails (non-zero exit code) and returns
+-- @Left@ with the contents of @stderr@.
+trackedGitRepo
+  :: FilePath   -- ^ Path to the repo
+  -> [FilePath] -- ^ List of files to check
+  -> IO (Either Text [Bool])
+trackedGitRepo repoPath checks
+  = foldl (\acc f -> acc >>= isTracked f) (pure $ Right []) checks
+  where
+    isTracked _ (Left err)
+      = pure . Left $ err
+    isTracked file (Right acc)
+      = do inRepo <- Lib.relativeWithin repoPath file
+           case inRepo of
+             Nothing  -> pure . Right $ acc ++ [False]
+             Just rel ->
+               do let cmd = mkScopedCmd repoPath "git ls-files --"
+                  o <- runCmdInShell cmd [DT.pack rel]
+                  pure $ case o of
+                    Return out  -> Right $ acc ++ [not (DT.null out)]
+                    Failure err -> Left err
