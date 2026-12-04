@@ -37,6 +37,7 @@ import Data.Text          qualified as DT
 import GHC.IO.Exception   (ExitCode (..))
 import System.Process     (delegate_ctlc
                           ,CreateProcess (..)
+                          ,StdStream (UseHandle)
                           ,proc
                           ,createProcess
                           ,waitForProcess, readCreateProcessWithExitCode)
@@ -44,6 +45,7 @@ import System.FilePath    (takeFileName, (</>))
 import System.Environment (lookupEnv
                           ,getEnvironment)
 import System.Info (os)
+import System.IO          (withFile, IOMode (WriteMode))
 import Data.Functor.Identity (Identity(..))
 import qualified BK.Lib as Lib
 import Data.Functor ((<&>))
@@ -66,12 +68,12 @@ detectShell = parseShell . maybe "" takeFileName <$> lookupEnv "SHELL"
     parseShell "fish" = Just Fish
     parseShell _      = Nothing
 
--- | Runs a command in the users shell.
-runVoidCmdInShell
+-- | The process for running a command in the users shell.
+shellProcess
     :: Text         -- ^ Command
     -> [Text]       -- ^ Command's arguments
-    -> IO ExitCode
-runVoidCmdInShell cmd inArgs
+    -> IO CreateProcess
+shellProcess cmd inArgs
     = do sh     <- userShell
          curEnv <- getEnvironment
          -- The target is run as shell source; the extra
@@ -95,11 +97,34 @@ runVoidCmdInShell cmd inArgs
              args = (["-i", "-c", script]
                <> zeroArg
                <> map DT.unpack inArgs)
-             cp = (proc sh args)
-                        {delegate_ctlc = True
-                        ,env           = Just childEnv }
+         pure $ (proc sh args)
+                  {delegate_ctlc = True
+                  ,env           = Just childEnv }
+
+-- | Runs a command in the users shell.
+runVoidCmdInShell
+    :: Text         -- ^ Command
+    -> [Text]       -- ^ Command's arguments
+    -> IO ExitCode
+runVoidCmdInShell cmd inArgs
+    = do cp <- shellProcess cmd inArgs
          (_,_,_,ph) <- createProcess cp
          waitForProcess ph
+
+-- | Runs a command in the users shell with @stdout@ and @stderr@ sent to
+-- @\/dev\/null@. The redirect is done here rather than in shell syntax so
+-- that it works the same in every shell.
+runQuietCmdInShell
+    :: Text         -- ^ Command
+    -> [Text]       -- ^ Command's arguments
+    -> IO ExitCode
+runQuietCmdInShell cmd inArgs
+    = do cp <- shellProcess cmd inArgs
+         withFile "/dev/null" WriteMode $ \devNull ->
+           do (_,_,_,ph) <- createProcess cp
+                              {std_out = UseHandle devNull
+                              ,std_err = UseHandle devNull}
+              waitForProcess ph
 
 -- | The output of a command executed in the users shell.
 data CMDOutput
@@ -114,32 +139,7 @@ runCmdInShell
     -> [Text]       -- ^ Command's arguments
     -> IO CMDOutput
 runCmdInShell cmd inArgs
-    = do sh     <- userShell
-         curEnv <- getEnvironment
-         -- The target is run as shell source; the extra
-         -- arguments are passed as positional parameters so
-         -- that their quoting is preserved.
-         --
-         -- POSIX-style shells: @"$@"@, with @$0@ set to "bk".
-         -- fish: @$argv@, which holds every argument after the
-         -- script (there is no @$0@ slot, and fish rejects
-         -- @$@@). Fish doesn't word-split or glob variable
-         -- values, so @$argv@ needs no quoting.
-         let isFish = takeFileName sh == "fish"
-             (argRef, zeroArg)
-                 | isFish    = (" $argv",  [])
-                 | otherwise = (" \"$@\"", ["bk"])
-             script = DT.unpack cmd <> argRef
-             -- macOS Terminal's session save/restore would print
-             -- to stdout and share the parent tab's history file.
-             childEnv = ("SHELL_SESSIONS_DISABLE","1")
-                         : filter ((/= "SHELL_SESSIONS_DISABLE") . fst) curEnv
-             args = (["-i", "-c", script]
-               <> zeroArg
-               <> map DT.unpack inArgs)
-             cp = (proc sh args)
-                        {delegate_ctlc = True
-                        ,env           = Just childEnv }
+    = do cp <- shellProcess cmd inArgs
          (exitCode, out, err) <- readCreateProcessWithExitCode cp ""
          pure $ case exitCode of
            ExitSuccess   -> Return  (DT.strip . DT.pack $ out)
@@ -210,22 +210,10 @@ rcFilePath _ Fish = pure Nothing
 -- | Determine if Git is installed in the users shell.
 isGitInstalled :: IO Bool
 isGitInstalled
-    = do ec <- runVoidCmdInShell "which git >/dev/null 2>&1" []
+    = do ec <- runQuietCmdInShell "which git" []
          pure $ case ec of
                     ExitSuccess -> True
                     _ -> False
-
--- | Create a shell command whose stdout + stderr is piped to @\/dev\/null@.
-mkVoidCmd :: Text -> Text
-mkVoidCmd cmd
-  = "("<>cmd<>") >/dev/null 2>&1"
-
--- | Create a shell command for changing into the given directory, running the
--- command in the given directory, and piping stdout and stderr to
--- @\/dev\/null@.
-mkScopedVoidCmd :: FilePath -> Text -> Text
-mkScopedVoidCmd (DT.pack->repoPath) cmd
-  = mkVoidCmd $ "cd "<>repoPath<>" && "<>cmd
 
 -- | Create a shell command for changing into the given directory and running
 -- the command in the given directory.
@@ -237,8 +225,8 @@ mkScopedCmd (DT.pack->repoPath) cmd
 -- doesn't exist then Git will create it on initialize.
 initGitRepo :: FilePath -> IO ExitCode
 initGitRepo
-  (DT.pack->repoPath) = flip runVoidCmdInShell []
-            $ "git init "<>repoPath<>" >/dev/null 2>&1"
+  (DT.pack->repoPath) = flip runQuietCmdInShell []
+            $ "git init "<>repoPath
 
 -- | Stage the changes of the given files in the given repo.
 addGitRepo
@@ -249,8 +237,8 @@ addGitRepo repoPath unstagedFiles
   = do let unstagedFilesT = foldr (\x r -> DT.pack x <> " " <> r)
                                   ""
                                   unstagedFiles
-       flip runVoidCmdInShell []
-        . mkScopedVoidCmd repoPath
+       flip runQuietCmdInShell []
+        . mkScopedCmd repoPath
         $ "git add "<>unstagedFilesT
 
 -- | Commit **staged** changes at the given Git repo. No changes are applied if
@@ -260,22 +248,22 @@ commitGitRepo
   -> Text     -- ^ Commit message
   -> IO ExitCode
 commitGitRepo repoPath message
-  = flip runVoidCmdInShell []
-      $ mkScopedVoidCmd repoPath $ "git commit -m \""<>message<>"\""
+  = flip runQuietCmdInShell []
+      $ mkScopedCmd repoPath $ "git commit -m \""<>message<>"\""
 
 -- | Push to remote @origin@ in the given repository.
 pushGitRepo
   :: FilePath    -- ^ Path to repo.
   -> IO ExitCode
 pushGitRepo repoPath
-  = flip runVoidCmdInShell []
-      $ mkScopedVoidCmd repoPath $ "git push"
+  = flip runQuietCmdInShell []
+      $ mkScopedCmd repoPath $ "git push"
 
 -- | Clone a Git repository into the given directory.
 cloneGitRepo :: FilePath -> Text -> IO ExitCode
 cloneGitRepo (DT.pack->repoPath) remoteUrl
-  = flip runVoidCmdInShell []
-      $ "git clone -- "<>remoteUrl<>" "<>repoPath<>" >/dev/null 2>&1"
+  = flip runQuietCmdInShell []
+      $ "git clone -- "<>remoteUrl<>" "<>repoPath
 
 -- | Create a branch in the given repo. Returns @ExitCode 1@ if git fails or the
 -- given name is an invalid branch name based on 'isBranchNameValid'.
@@ -285,8 +273,8 @@ branchGitRepo
   -> IO ExitCode
 branchGitRepo repoPath name
   | isBranchNameValid name
-    = flip runVoidCmdInShell []
-        $ mkScopedVoidCmd repoPath
+    = flip runQuietCmdInShell []
+        $ mkScopedCmd repoPath
         $ "git branch "<>name
   | otherwise = pure $ ExitFailure 1
 
@@ -296,8 +284,8 @@ switchGitRepo
   -> Text     -- ^ Branch name
   -> IO ExitCode
 switchGitRepo repoPath name
-  = flip runVoidCmdInShell []
-      $ mkScopedVoidCmd repoPath
+  = flip runQuietCmdInShell []
+      $ mkScopedCmd repoPath
       $ "git switch "<>name
 
 -- | Get the current checked out branch in the given repo.
@@ -352,9 +340,9 @@ ignoreGitRepo
   -> IO ExitCode
 ignoreGitRepo repoPath ignores
   = do let contents = foldr (\i r -> i<>"\n"<>r) "" ignores
-       let cmd = mkScopedVoidCmd repoPath
+       let cmd = mkScopedCmd repoPath
                $ "echo '"<>contents<>"' > .gitignore"
-       runVoidCmdInShell cmd []
+       runQuietCmdInShell cmd []
 
 -- | Determine if a list of files are tracked by the given git repo. Each file
 -- must be either relative to the repo or an absolute path ending inside it.

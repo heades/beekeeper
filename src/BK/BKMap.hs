@@ -179,7 +179,7 @@ instance ToNamedRecord Bookmark where
         "type" .= bkType b, 
         "label" .= bkLabel b, 
         "target" .= bkTarget b,
-        "created-data" .= bkCreated b,
+        "created-date" .= bkCreated b,
         "last-used" .= bkLastUsed b]
 
 data BKMap = BKMap {

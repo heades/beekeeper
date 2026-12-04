@@ -85,6 +85,9 @@ createBKDir wdir
                           <> " .gitignore file."
                   seqCmd (ignoreGitRepo _wdir ignores)
                           err'
+                  $ -- Stage .gitignore file.
+                    seqCmd (addGitRepo _wdir [".gitignore"])
+                           "error: failed to stage .gitignore file."
                   $ -- Commit .gitignore file.
                     do let msg  = "Adding .gitignore file."
                        let err'' = "error: failed to "

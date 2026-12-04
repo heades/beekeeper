@@ -32,33 +32,33 @@ import BK.Config (bkHomeDir)
 
 -- | Get the absolute path to the bookmarks file.
 bookmarkCSVFilePath :: IO FilePath
-bookmarkCSVFilePath 
+bookmarkCSVFilePath
     = do wdir <- bkHomeDir
          let bookmarkCSVFile = wdir </> "bookmarks.csv"
          pure bookmarkCSVFile
 
 readBookmarksCSVFile :: IO BKMap
-readBookmarksCSVFile 
+readBookmarksCSVFile
     = do bookmarkCSVFile <- bookmarkCSVFilePath
          (errs,bkMap) <- readCSVFile bookmarkCSVFile
          if null errs
          then pure bkMap
          else print errs >> exitFailure
 
-readCSVFile 
-    :: FilePath 
+readCSVFile
+    :: FilePath
     -> IO ([Text], BKMap)
-readCSVFile csvFilePath = Linear.run $ readCSVFile' 
+readCSVFile csvFilePath = Linear.run $ readCSVFile'
     where
-        readCSVFile' 
+        readCSVFile'
             :: Linear.RIO (Linear.Ur ([Text], BKMap))
-        readCSVFile' = Linear.do            
+        readCSVFile' = Linear.do
             csvFile <- Linear.openFile csvFilePath ReadMode
-            (Linear.Ur contents) <- loop ([],emptyBKMap) csvFile (CsvInc.decode CsvInc.HasHeader) 
+            (Linear.Ur contents) <- loop ([],emptyBKMap) csvFile (CsvInc.decode CsvInc.HasHeader)
             Linear.return (Linear.Ur contents)
 
 header :: Vec.Vector Name
-header = Vec.fromList 
+header = Vec.fromList
     ["type",
      "label",
      "target",
@@ -69,10 +69,10 @@ writeCSVFile
     :: FilePath
     -> BKMap
     -> IO ()
-writeCSVFile csvFilePath bkMap = Linear.run writeCSVFile' 
-    where        
-        bks = Lib.byteStringToTextUTF8 . 
-                Lib.lazyByteStringToByteString $ 
+writeCSVFile csvFilePath bkMap = Linear.run writeCSVFile'
+    where
+        bks = Lib.byteStringToTextUTF8 .
+                Lib.lazyByteStringToByteString $
                     encodeByName header $ bookmarks bkMap
 
         writeCSVFile' :: Linear.RIO (Linear.Ur ())
@@ -82,7 +82,7 @@ writeCSVFile csvFilePath bkMap = Linear.run writeCSVFile'
             Linear.release csvFile'
             Linear.return (Linear.Ur ())
 
-feedCSVFile 
+feedCSVFile
     :: (BS.ByteString -> CsvInc.Parser Bookmark)
     -> Linear.Handle %1
     -> Linear.RIO (Linear.Ur (CsvInc.Parser Bookmark), Linear.Handle)
@@ -106,19 +106,19 @@ updateAcc acc = Prelude.foldl upAcc acc
 
 loop :: ([Text], BKMap)
      -> Linear.Handle %1
-     -> CsvInc.Parser Bookmark 
+     -> CsvInc.Parser Bookmark
      -> Linear.RIO (Linear.Ur ([Text], BKMap))
-loop acc csvFile (CsvInc.Fail _ errMsg)   
-    = Linear.do 
-        Linear.release csvFile 
+loop acc csvFile (CsvInc.Fail _ errMsg)
+    = Linear.do
+        Linear.release csvFile
         Linear.return (Linear.Ur (updateAcc acc [Left errMsg]))
 
-loop acc csvFile (CsvInc.Many rs parserFam) 
-    = Linear.do         
+loop acc csvFile (CsvInc.Many rs parserFam)
+    = Linear.do
         (Linear.Ur parser,csvFile'') <- feedCSVFile parserFam csvFile
-        loop (updateAcc acc rs) csvFile'' parser                                       
+        loop (updateAcc acc rs) csvFile'' parser
 
-loop acc csvFile (CsvInc.Done rs) 
-    = Linear.do     
-        Linear.release csvFile 
+loop acc csvFile (CsvInc.Done rs)
+    = Linear.do
+        Linear.release csvFile
         Linear.return (Linear.Ur (updateAcc acc rs))
