@@ -1,11 +1,9 @@
 module BK.Setup
-    (initBK    
+    (initBK
     ,initializeWorkDir) where
 
 -- | * External Imports
 
-import Data.Maybe                         (listToMaybe
-                                          ,mapMaybe)
 import Data.Text                          (Text)
 import System.IO                          (hFlush
                                           ,hIsEOF
@@ -26,11 +24,13 @@ import Data.Text.IO qualified as DT
 import BK.Lib   qualified as Lib
 import BK.BKMap (emptyBKMap)
 import Control.Monad (when)
-import BK.Config (bkHomeDir, progName, Profile (..), parseProfile, validProfileName, profileEnvVar, renderProfile)
+import BK.Config (bkHomeDir, progName, Profile (..), parseProfile)
 import BK.CSV (bookmarkCSVFilePath, writeCSVFile)
-import BK.Shell (Shell (..), detectShell, rcFilePath, envOr, isGitInstalled, isGitRepo, initGitRepo, ignoreGitRepo, commitGitRepo, execCmd)
+import BK.Shell (Shell (..), detectShell, rcFilePath, envOr, isGitInstalled, isGitRepo, initGitRepo, ignoreGitRepo, commitGitRepo, seqCmd, addGitRepo, chainCmd, trackedGitRepo, isBranchNameValid, branchConstraintsText, branchGitRepo)
 import Data.Functor.Identity (Identity (Identity))
 import Data.Bool (bool)
+import qualified BK.Config as Lib
+import Data.Functor ((<&>))
 
 -- | * Initialization
 
@@ -47,67 +47,121 @@ import Data.Bool (bool)
 -- rc file is only modified (and the user only asked) the first time.
 initBK :: IO ()
 initBK = isGitInstalled
-     >>= (bool gitNotFound     -- Git not installed
-       $ do initializeWorkDir  -- Git installed
-            sh_ <- detectShell
-            maybe unsupportedShell setupShell sh_)
+     >>= (bool gitNotFound
+          -- ^ Git not installed
+         $ do -- ⌄ Git is installed
+              wdir <- bkHomeDir
+              initializeWorkDir wdir
+              sh_ <- detectShell
+              maybe unsupportedShell (setupShell wdir) sh_)
   where
     unsupportedShell = Lib.exitFailureWithMsg $
          "error: unable to determine your shell from $SHELL.\n"
       <> "Supported shells: bash, zsh, and fish."
-    gitNotFound = Lib.exitFailureWithMsg 
+    gitNotFound = Lib.exitFailureWithMsg
       "error: Git not found, but is required for setup."
 
 -- | Creates an empty @~/.bk@ directory and initializes it as a git repo.
-createBKDir 
+createBKDir
   :: FilePath -- ^ Path to the BK home directory.
   -> IO ()
 createBKDir wdir
-  = Lib.doesDirectoryExist wdir 
-  >>= (flip bool 
+  = Lib.doesDirectoryExist wdir
+  >>= (flip bool
        (isGitRepo wdir >>= flip when (initWDir wdir) . not)
        $ do Lib.createDirectory wdir
             initWDir wdir)
   where
-    initWDir _wdir 
+    initWDir _wdir
       = do let err = "error: failed to initialize "
                 <> DT.pack _wdir
-                <> " as a git repo." 
-           execCmd 
+                <> " as a git repo."
+           seqCmd
              (initGitRepo _wdir)
              err
-             $ do -- Create .gitignore 
+             $ do -- Create .gitignore
                   let ignores = ["completions/"]
                   let err' = "error: failed to create"
                           <> " .gitignore file."
-                  execCmd (ignoreGitRepo _wdir ignores)
+                  seqCmd (ignoreGitRepo _wdir ignores)
                           err'
-                  $ -- Commit .gitignore file. 
+                  $ -- Commit .gitignore file.
                     do let msg  = "Adding .gitignore file."
                        let err'' = "error: failed to "
                                 <> "commit .gitignore "
                                 <> "file."
-                       execCmd 
+                       seqCmd
                          (commitGitRepo _wdir msg)
                          err''
                        $ pure ()
 
-initializeWorkDir :: IO ()
-initializeWorkDir = do
-    wdir <- bkHomeDir
+initializeWorkDir :: FilePath -> IO ()
+initializeWorkDir wdir = do
     bookmarkCSVFile <- bookmarkCSVFilePath
+    let bookmarkCSVFileText = DT.pack bookmarkCSVFile
     createBKDir wdir
     bookmarkCSVFileExists <- Lib.doesFileExist bookmarkCSVFile
     if (not bookmarkCSVFileExists)
-    then writeCSVFile bookmarkCSVFile emptyBKMap
-         -- TODO: Add the CSV file to the repo.
-    else -- TODO: Check to make sure the CSV file is tracked by the repo.
-         undefined
+    then do writeCSVFile bookmarkCSVFile emptyBKMap
+            stageCommitBookmarksCSVFile wdir bookmarkCSVFile
+    else do -- Bookmarks file exists.
+            (trackedGitRepo wdir [bookmarkCSVFile])
+            -- ^ Check that the file is tracked by the git repo.
+              `chainCmd`  (pure . \case [True] -> True
+                                        _      -> False)
+              >>= \case
+                    Right True
+                    -- ^ File is tracked.
+                      -> pure ()
+                    Right False
+                    -- ^ File is not tracked.
+                      -> stageCommitBookmarksCSVFile wdir bookmarkCSVFile
+                    Left err
+                    -- ^ Git failed with non-zero exit code.
+                      -> Lib.exitFailureWithMsg
+                              $ "error: failed to check if '"
+                              <> bookmarkCSVFileText
+                              <> "' is tracked by the git repo.\n\n"
+                              <> "Error obtained from git: '"
+                              <> err
+                              <> "'"
+
+-- | Stages and commits the given file into the given repo.
+stageCommitBookmarksCSVFile
+  :: FilePath
+  -- ^ Repo path
+  -> FilePath
+  -- ^ File to commit.
+  -> IO ()
+stageCommitBookmarksCSVFile repoPath bookmarkCSVFile
+  = do let bookmarkCSVFileText = DT.pack bookmarkCSVFile
+       seqCmd
+         (addGitRepo repoPath [bookmarkCSVFile])
+         -- ^ Add it to the git repo
+         ("error: failed to add to the git repo: "
+             <> bookmarkCSVFileText)
+         $ seqCmd
+             (commitGitRepo repoPath $ "Adding " <> bookmarkCSVFileText)
+             -- ^ Commit it to the git repo
+             ("error: failed to commit " <> bookmarkCSVFileText)
+             $ pure ()
+
+-- | Sets up the users shell to run BK. 1. sets up an optional profile, and 2.
+-- sets up a user profile.
+setupShell
+  ::FilePath
+  -> Shell
+  -> IO ()
+setupShell repoPath sh
+  = do setupProfile repoPath
+       -- ^ Setup the users profile.
+       setupShellCompletions sh
+       -- ^ Setup shell completions.
 
 -- | Writes the completion script for the given shell and, for bash and zsh,
--- adds blocks to the shell's rc file that load it and export @BK_PROFILE@.
-setupShell :: Shell -> IO ()
-setupShell sh = do
+-- adds blocks to the shell's rc file that load it.
+setupShellCompletions :: Shell -> IO ()
+setupShellCompletions sh = do
   homedir    <- Lib.getHomeDirectory
   scriptPath <- completionScriptPath homedir sh
   Lib.createDirectoryIfMissing True (takeDirectory scriptPath)
@@ -117,21 +171,22 @@ setupShell sh = do
                     <> " completions to "
                     <> DT.pack scriptPath
   rcFileM <- rcFilePath homedir sh
-  maybe (pure ()) (setupRcFile (completionsBlock sh)) rcFileM  
+  maybe (pure ()) (setupRcFile (completionsBlock sh)) rcFileM
   Lib.putStrLnStdOut "Restart your shell to enable completions."
 
--- | Determines the user's profile.
---
--- If @BK_PROFILE@ is already set in the environment, its parsed value is
--- returned and nothing else is done. Otherwise, if an earlier run already
--- added the export to the rc file (and the shell hasn't been restarted since),
--- the profile is read back from there. Failing both, the user is asked for a
--- profile name and the export is added to the rc file, with confirmation.
--- Fish has no rc file to update, so the command to run is printed instead.
-setupProfile :: Shell -> IO Profile
-setupProfile sh = do
-        profile <- askProfile
-        undefined
+setupProfile :: FilePath -> IO ()
+setupProfile repoPath = do
+        askProfile
+        -- ^ Prompt the user for their profile.
+          >>= \case
+                DefaultProfile -> pure ()
+                CustomProfile n
+                  -> seqCmd (branchGitRepo repoPath n)
+                            ("error: failed to create the profile branch "<>n)
+                            $ putStrLn
+                              $ "Profile '"<>DT.unpack n<>"' created.\n"
+                              <> "After setup completes use `bk profile switch "
+                              <> DT.unpack n<>"` to switch to your new profile."
 
 -- | Asks the user for a profile name. An empty answer or end of input selects
 -- the default profile. Re-prompts on an invalid name.
@@ -139,38 +194,25 @@ askProfile :: IO Profile
 askProfile = loop
   where
     loop = do
-      DT.putStr "Profile name [default]: "
+      DT.putStrLn
+         $ "Profiles allow you to have distinct bookmark databases that "
+        <> "you can switch between, and even sync between machines.\n"
+        <> "See BK's documentation for more info on using Profiles.\n"
+        <> "If you do not need this, then simply choose the default option.\n"
+        <> "Enter the name of an additional profile below."
+      DT.putStr "Add a profile [default]: "
       hFlush stdout
-      eof <- hIsEOF stdin
-      if eof
-      then Lib.putStrLnStdOut "" >> pure DefaultProfile
-      else do
-        name <- DT.unpack . DT.strip <$> DT.getLine
-        case name of
-          _ | null name             -> pure DefaultProfile
-            | validProfileName name -> pure (parseProfile name)
-            | otherwise             -> do
-                Lib.putStrLnStdOut
-                  "Profile names may only contain letters, digits, '-' and '_'."
-                loop
-
--- | The profile exported by the @bk@ profile block in the rc file, if the
--- block is present. A block whose export line is missing or was edited beyond
--- recognition is treated as the default profile.
-rcProfile :: FilePath -> IO (Maybe Profile)
-rcProfile rcFile = do
-  present <- rcBlockPresent profileTag rcFile
-  if not present
-  then pure Nothing
-  else do
-    ls <- rcBlockContents profileTag <$> Lib.readFile rcFile
-    pure . Just
-         . maybe DefaultProfile parseExport
-         . listToMaybe
-         $ mapMaybe (DT.stripPrefix exportPrefix) ls
-  where
-    exportPrefix = "export " <> DT.pack profileEnvVar <> "="
-    parseExport  = parseProfile . DT.unpack . DT.dropAround (== '"')
+      hIsEOF stdin
+        >>= flip bool
+              (Lib.putStrLnStdOut "" >> pure DefaultProfile)
+              (do name <- DT.strip <$> DT.getLine
+                  case name of
+                    _ | DT.null name           -> pure DefaultProfile
+                      | isBranchNameValid name -> pure (parseProfile name)
+                      | otherwise              -> do
+                          Lib.putStrLnStdOut
+                            $ branchConstraintsText
+                          loop)
 
 -- | Asks a yes/no question on stdout. An empty answer means yes; end of input
 -- means no. Re-prompts on anything else.
@@ -203,17 +245,17 @@ completionScript Fish = fishCompletionScript progName progName
 -- Bash and zsh scripts live in @~/.bk/completions@ and are loaded by the rc
 -- file; fish autoloads anything in its user completions directory.
 completionScriptPath :: FilePath -> Shell -> IO FilePath
-completionScriptPath homedir Bash
-  = pure $ bkCompletionsDir homedir </> "bk.bash"
-completionScriptPath homedir Zsh
-  = pure $ bkCompletionsDir homedir </> "_bk"
+completionScriptPath _ Bash
+  = bkCompletionsDir <&> (</> "bk.bash")
+completionScriptPath _ Zsh
+  = bkCompletionsDir <&> (</> "_bk")
 completionScriptPath homedir Fish
-  = do Identity configDir <- envOr "XDG_CONFIG_HOME" 
-                           $ pure (homedir </> ".config")
+  = do Identity configDir <- envOr "XDG_CONFIG_HOME" <&> fmap (fmap DT.unpack)
+                           $ pure . DT.pack $ (homedir </> ".config")
        pure $ configDir </> "fish" </> "completions" </> "bk.fish"
 
-bkCompletionsDir :: FilePath -> FilePath
-bkCompletionsDir homedir = homedir </> ".bk" </> "completions"
+bkCompletionsDir :: IO FilePath
+bkCompletionsDir = Lib.bkHomeDir <&> (</>"completions")
 
 -- | * Rc File Blocks
 
@@ -246,41 +288,25 @@ completionsBlock sh = RcBlock
       ]
     completionLines Fish = []
 
-profileTag :: Text
-profileTag = "profile"
-
--- | Line exporting @BK_PROFILE@ into the user's shell. For fish, which has no
--- rc file here, this is a universal variable the user sets once.
-profileBlock :: Shell -> Profile -> RcBlock
-profileBlock sh profile = RcBlock
-  { rcBlockTag     = profileTag
-  , rcBlockDesc    = DT.pack profileEnvVar <> " export"
-  , rcBlockPurpose = "set your bk profile"
-  , rcBlockLines   = [profileLine sh]
-  }
-  where
-    var = DT.pack profileEnvVar
-    val = renderProfile profile
-    profileLine Fish = "set -Ux " <> var <> " " <> val
-    profileLine _    = "export " <> var <> "=\"" <> val <> "\""
-
 -- | Adds the block to the shell's rc file after asking the user for
 -- confirmation. If they decline, the lines are printed so they can add them
 -- manually. Does nothing if the block is already present.
 setupRcFile :: RcBlock -> FilePath -> IO ()
-setupRcFile block rcFile = do
-  present <- rcBlockPresent (rcBlockTag block) rcFile
-  if present
-  then Lib.putStrLnStdOut $ capitalize desc <> " already present in " <> rcFileT
-  else do
-    ok <- confirm $ "Add " <> desc <> " to " <> rcFileT <> "?"
-    if ok
-    then do appendRcBlock rcFile block
-            Lib.putStrLnStdOut $ "Added " <> desc <> " to " <> rcFileT
-    else Lib.putStrLnStdOut $
-              "Left " <> rcFileT <> " unchanged. To " <> rcBlockPurpose block
-           <> ", add the following lines to it:\n\n"
-           <> rcBlockText block
+setupRcFile block rcFile
+  = rcBlockPresent (rcBlockTag block) rcFile
+  >>= flip bool
+        (Lib.putStrLnStdOut
+          $ capitalize desc <> " already present in " <> rcFileT)
+        ((confirm $ "Add " <> desc <> " to " <> rcFileT <> "?")
+          >>= bool
+            (Lib.putStrLnStdOut
+                 $ "Left " <> rcFileT
+                           <> " unchanged. To " <> rcBlockPurpose block
+                 <> ", add the following lines to it:\n\n"
+                 <> rcBlockText block)
+            (appendRcBlock rcFile block
+                >> (Lib.putStrLnStdOut
+                      $ "Added " <> desc <> " to " <> rcFileT)))
   where
     rcFileT      = DT.pack rcFile
     desc         = rcBlockDesc block
@@ -300,19 +326,9 @@ rcBlockText block = DT.unlines $
 -- | Whether the rc file already contains the block with the given tag.
 rcBlockPresent :: Text -> FilePath -> IO Bool
 rcBlockPresent tag rcFile = do
-  exists <- Lib.doesFileExist rcFile
-  if exists
-  then DT.isInfixOf (rcBlockStart tag) <$> Lib.readFile rcFile
-  else pure False
-
--- | The (stripped) lines between the markers of the block with the given tag.
-rcBlockContents :: Text -> Text -> [Text]
-rcBlockContents tag
-  = takeWhile (/= rcBlockEnd tag)
-  . drop 1
-  . dropWhile (/= rcBlockStart tag)
-  . map DT.strip
-  . DT.lines
+  bool (pure False)
+       (DT.isInfixOf (rcBlockStart tag) <$> Lib.readFile rcFile)
+  =<< Lib.doesFileExist rcFile
 
 -- | Appends the block, wrapped in its markers, to the rc file.
 -- Creates the rc file if it doesn't exist.

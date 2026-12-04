@@ -11,10 +11,26 @@ import System.IO.Temp     (withSystemTempDirectory)
 import System.Process     (callProcess)
 import Test.Hspec
 
-import BK.Shell (trackedGitRepo)
+import BK.Shell (isBranchNameValid, trackedGitRepo)
 
 spec :: Spec
-spec = around_ withPlainShell . describe "trackedGitRepo" . around withRepo $ do
+spec = do
+  branchNameSpec
+  trackedSpec
+
+branchNameSpec :: Spec
+branchNameSpec = describe "isBranchNameValid" $ do
+  let valid   = ["dev", "profile-work", "v1.0", "foo_bar", "foo@bar"
+                ,"ünïcode", "a.lockx", "mainline", "Main"]
+      invalid = ["", "main", "@", "HEAD", "-foo", ".foo", "foo.", "foo.lock"
+                ,"foo..bar", "foo@{1}", "foo/bar", "/foo", "foo/", "foo bar"
+                ,"foo\tbar", "foo~1", "foo^", "foo:bar", "foo?", "foo*", "foo["
+                ,"foo\\bar", "foo\DEL"]
+  mapM_ (\n -> it ("accepts " <> show n) $ isBranchNameValid n `shouldBe` True) valid
+  mapM_ (\n -> it ("rejects " <> show n) $ isBranchNameValid n `shouldBe` False) invalid
+
+trackedSpec :: Spec
+trackedSpec = around_ withPlainShell . describe "trackedGitRepo" . around withRepo $ do
   it "reports a staged file as tracked" $ \repo -> do
     stage repo "a.txt"
     trackedGitRepo repo ["a.txt"] `shouldReturn` Right [True]

@@ -30,7 +30,7 @@ import System.FilePath ((</>))
 import qualified Data.Text as DT
 import BK.Config (bkHomeDir)
 
--- | Get the path to the bookmarks file.
+-- | Get the absolute path to the bookmarks file.
 bookmarkCSVFilePath :: IO FilePath
 bookmarkCSVFilePath 
     = do wdir <- bkHomeDir

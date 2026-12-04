@@ -13,7 +13,6 @@ module BK.Shell (Shell(..)
                 ,readEnvVar
                 ,envOr
                 ,rcFilePath
-                ,lookupProfile
                 ,isGitInstalled
                 ,initGitRepo
                 ,commitGitRepo
@@ -28,7 +27,10 @@ module BK.Shell (Shell(..)
                 ,isGitRepo
                 ,ignoreGitRepo
                 ,trackedGitRepo
-                ,execCmd) where
+                ,isBranchNameValid
+                ,seqCmd
+                ,chainCmd
+                ,branchConstraintsText) where
 
 import Data.Text          (Text)
 import Data.Text          qualified as DT
@@ -41,10 +43,10 @@ import System.Process     (delegate_ctlc
 import System.FilePath    (takeFileName, (</>))
 import System.Environment (lookupEnv
                           ,getEnvironment)
-import BK.Config (Profile, profileEnvVar, parseProfile)
 import System.Info (os)
 import Data.Functor.Identity (Identity(..))
 import qualified BK.Lib as Lib
+import Data.Functor ((<&>))
 
 -- | * Shells
 
@@ -143,18 +145,30 @@ runCmdInShell cmd inArgs
            ExitSuccess   -> Return  (DT.strip . DT.pack $ out)
            ExitFailure _ -> Failure (DT.strip . DT.pack $ err)
 
--- | Run a command that calls 'exitFailureWithMsg' on 'ExitFailure', but
--- continues on 'ExitSuccess'.
-execCmd
+-- | Chain commands that don't return any output and call 'exitFailureWithMsg'
+-- on 'ExitFailure', but continues on 'ExitSuccess'.
+seqCmd
   :: IO ExitCode -- ^ Command to run
   -> Text        -- ^ Error message on failure
   -> IO ()       -- ^ Continuation on success
   -> IO ()
-execCmd cmd errMsg cont
+seqCmd cmd errMsg cont
   = cmd
   >>= \case
       ExitSuccess -> cont
       ExitFailure _ -> Lib.exitFailureWithMsg errMsg
+
+-- | Chain commands feeding the output of the first into the second, but fail
+-- out right with @Left errMsg@ as soon as an error occurs.
+chainCmd
+  :: IO (Either Text a)        -- ^ Command to run
+  -> (a -> IO b)               -- ^ Continuation on success
+  -> IO (Either Text b)
+chainCmd cmd cont
+  = cmd
+  >>= \case
+      Right a -> cont a <&> Right
+      Left errMsg -> pure $ Left errMsg
 
 -- | The user's shell, taken from @$SHELL@, falling back to @/bin/sh@.
 userShell :: IO FilePath
@@ -165,22 +179,17 @@ userShell = do
         _                       -> "/bin/sh"
 
 -- | Read an environment variable from the users shell environment.
-readEnvVar :: [Char] -> IO (Maybe String)
+readEnvVar :: Text -> IO (Maybe Text)
 readEnvVar envVar = envOr envVar Nothing
 
 -- | Looks up an environment variable, falling back to a default when it is
 -- unset or empty.
-envOr :: Applicative f => String -> f String -> IO (f String)
-envOr var def = do
-  valM <- lookupEnv var
+envOr :: Applicative f => Text -> f Text -> IO (f Text)
+envOr (DT.unpack->var) def = do
+  valM <- lookupEnv var <&> fmap DT.pack
   pure $ case valM of
-    Just val | not (null val) -> pure val
-    _                         -> def
-
--- | The profile set in the environment, if @BK_PROFILE@ is set and non-empty.
-lookupProfile :: IO (Maybe Profile)
-lookupProfile = do val <- readEnvVar profileEnvVar
-                   pure . fmap parseProfile $ val
+    Just val | not (DT.null val) -> pure val
+    _                            -> def
 
 -- | The rc file to update, if the shell needs one.
 -- On macOS, Terminal starts bash as a login shell, which reads
@@ -190,7 +199,8 @@ rcFilePath homedir Bash
   | os == "darwin" = pure . Just $ homedir </> ".bash_profile"
   | otherwise      = pure . Just $ homedir </> ".bashrc"
 rcFilePath homedir Zsh = do
-  Identity zdotdir <- envOr "ZDOTDIR" $ pure homedir
+  Identity zdotdir <- (envOr "ZDOTDIR" $ pure . DT.pack $ homedir)
+                  <&> fmap DT.unpack
   pure . Just $ zdotdir </> ".zshrc"
 rcFilePath _ Fish = pure Nothing
 
@@ -267,15 +277,18 @@ cloneGitRepo (DT.pack->repoPath) remoteUrl
   = flip runVoidCmdInShell []
       $ "git clone -- "<>remoteUrl<>" "<>repoPath<>" >/dev/null 2>&1"
 
--- | Create a branch in the given repo.
+-- | Create a branch in the given repo. Returns @ExitCode 1@ if git fails or the
+-- given name is an invalid branch name based on 'isBranchNameValid'.
 branchGitRepo
   :: FilePath -- ^ Path to the repo
   -> Text     -- ^ Branch name
   -> IO ExitCode
 branchGitRepo repoPath name
-  = flip runVoidCmdInShell []
-      $ mkScopedVoidCmd repoPath
-      $ "git branch "<>name
+  | isBranchNameValid name
+    = flip runVoidCmdInShell []
+        $ mkScopedVoidCmd repoPath
+        $ "git branch "<>name
+  | otherwise = pure $ ExitFailure 1
 
 -- | Switch to a branch in the given repo.
 switchGitRepo
@@ -369,3 +382,32 @@ trackedGitRepo repoPath checks
                   pure $ case o of
                     Return out  -> Right $ acc ++ [not (DT.null out)]
                     Failure err -> Left err
+
+branchConstraintsText :: Text
+branchConstraintsText
+   = "A valid  name:\n"
+  <> "\t* is not empty, and is not 'main', 'HEAD', or '@';\n"
+  <> "\t* contains no '/', no ASCII control characters, no space, "
+      <>"and none of ['~', '^','\t',':','?','*','[','\',';']\n"
+  <> "\t* does not contain '..' or '{';\n"
+  <> "\t* does not begin with '-' or '.';\n"
+  <> "\t* does not end with '.' or '.lock'"
+
+-- | 'True' when the given name is a valid branch name for @bk@, but 'False'
+-- otherwise. Follows Git's branch naming rules (see
+-- @git check-ref-format -- --branch@), with two @bk@-specific restrictions:
+-- the name must be a single level (no @/@), and it cannot be @main@.
+isBranchNameValid
+  :: Text
+  -> Bool
+isBranchNameValid name
+  =  not (DT.null name)
+  && name `notElem` ["@", "HEAD", "main"]
+  && not (any (`DT.isPrefixOf` name) ["-", "."])
+  && not (any (`DT.isSuffixOf` name) [".", ".lock"])
+  && not (any (`DT.isInfixOf` name) ["..", "@{"])
+  && DT.all validChar name
+  where
+    validChar c = c > ' '
+               && c /= '\DEL'
+               && c `notElem` ("/~^:?*[\\" :: String)

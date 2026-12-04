@@ -139,6 +139,11 @@ executable bk
   hs-source-dirs:
       app
   default-language: Haskell2010
+  -- macOS volumes are case-insensitive: Stack puts this exe's autogen files in build/bk/,
+  -- which collides with the library's build/BK/ dir and trips clang's
+  -- -Wnonportable-include-path under -Werror.
+  if os(darwin)
+    ghc-options: -optP-Wno-nonportable-include-path
 
 test-suite bk-test
   import: 
